@@ -14,6 +14,8 @@ eframe = { version = "0.38", default-features = false, features = [
     "wayland",
     "x11",
 ] }
+# 従来の内蔵モノクロ絵文字フォント（NotoEmoji / emoji-icon-font）を有効にする
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 # グラフ描画
 egui_plot = "0.39"
 # OpenGL バックエンド
