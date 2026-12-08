@@ -48,7 +48,7 @@ impl ConfirmationModal {
     pub fn new_delete_score(index: usize) -> Self {
         Self::new(
             "スコア削除",
-            format!("{}個目のスコアを削除しますか？", index),
+            format!("{}個目のスコアを削除しますか？", index + 1),
             Action::ExecuteDeleteScore(index),
         )
     }
@@ -83,5 +83,18 @@ impl Modal for ConfirmationModal {
             });
 
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_score_confirmation_displays_one_based_number_and_keeps_action_index() {
+        let modal = ConfirmationModal::new_delete_score(0);
+
+        assert_eq!(modal.message, "1個目のスコアを削除しますか？");
+        assert!(matches!(modal.ok_action, Action::ExecuteDeleteScore(0)));
     }
 }

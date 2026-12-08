@@ -2,13 +2,11 @@ use num_format::{Locale, ToFormattedString};
 
 // カンマ変換用拡張関数
 pub trait CommaDisplay {
-    /// カンマ区切りの文字列を返す。
-    /// 浮動小数点数の場合、デフォルトの精度が適用されるか、
-    /// 整数部のみの整形を出力。
+    /// カンマ区切りの文字列を返す。浮動小数点数は小数点以下 2 桁で表示する。
     fn to_comma(&self) -> String;
 
     /// 表示小数点以下桁を指定してカンマ区切り文字列を返す。
-    /// 整数の場合は精度指定を無視してそのまま返す。
+    /// 整数の場合は精度指定にかかわらず `to_comma` と同じ結果を返す。
     fn to_comma_fmt(&self, precision: usize) -> String;
 }
 
@@ -57,21 +55,21 @@ impl CommaDisplay for f32 {
 
 // ヘルパー
 fn format_float_string(s: &str) -> String {
-    let parts: Vec<&str> = s.split('.').collect();
-    let int_part_str = parts[0];
-    let dec_part = if parts.len() > 1 { parts[1] } else { "" };
+    let (int_part, dec_part) = s.split_once('.').unwrap_or((s, ""));
+    let formatted_int = if int_part == "-0" {
+        // 整数に変換すると消える負号を残す。
+        int_part.to_owned()
+    } else {
+        let Ok(value) = int_part.parse::<i64>() else {
+            return s.to_owned();
+        };
+        value.to_formatted_string(&Locale::en)
+    };
 
-    // 整数部をパースして整形
-    match int_part_str.parse::<i64>() {
-        Ok(int_val) => {
-            let formatted_int = int_val.to_formatted_string(&Locale::en);
-            if !dec_part.is_empty() {
-                format!("{}.{}", formatted_int, dec_part)
-            } else {
-                formatted_int
-            }
-        }
-        Err(_) => s.to_string(), // NaNなどはそのまま返す
+    if dec_part.is_empty() {
+        formatted_int
+    } else {
+        format!("{formatted_int}.{dec_part}")
     }
 }
 
@@ -91,6 +89,13 @@ mod tests {
         // 浮動小数点数が指定精度で丸められカンマ付き表示になることを確認する。
         assert_eq!(12345.6789_f64.to_comma_fmt(2), "12,345.68");
         assert_eq!((-1234.5_f64).to_comma_fmt(3), "-1,234.500");
+    }
+
+    #[test]
+    fn float_formatting_preserves_negative_sign_when_integer_part_is_zero() {
+        assert_eq!((-0.5_f64).to_comma_fmt(2), "-0.50");
+        assert_eq!((-0.5_f32).to_comma(), "-0.50");
+        assert_eq!((-0.4_f64).to_comma_fmt(0), "-0");
     }
 
     #[test]

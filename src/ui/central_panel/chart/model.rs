@@ -253,7 +253,7 @@ fn calculate_plot_params(scores: &[ScoreEntry], weights: &[f64]) -> PlotParams {
     let max_score = *relevant_scores.iter().max().unwrap_or(&0);
 
     // 余白計算
-    let range = (max_score - min_score) as f64;
+    let range = max_score.abs_diff(min_score) as f64;
     let padding = range * 0.1;
     let max_y = max_score as f64 + padding;
     let min_y = (min_score as f64 - padding).max(0.0);
@@ -544,6 +544,16 @@ mod tests {
         let params = calculate_plot_params(&scores, &weights);
         assert_close(params.min_y, 8.0);
         assert_close(params.max_y, 32.0);
+    }
+
+    #[test]
+    fn calculate_plot_params_supports_the_full_i64_range() {
+        let scores = score_entries(&[i64::MIN, i64::MAX]);
+
+        let params = calculate_plot_params(&scores, &[1.0, 1.0]);
+
+        assert_eq!(params.min_y, 0.0);
+        assert_eq!(params.max_y, i64::MAX as f64 * 1.2);
     }
 
     #[test]
