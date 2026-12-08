@@ -60,7 +60,7 @@ impl WeightedScoreTracker {
                 self.modal_layer.open(AddCategoryModal::new());
             }
             Action::ShowAddItemModal(cat_name) => {
-                let tags = self.service.model().tags().values().cloned().collect();
+                let tags = self.service.model().ordered_tags();
                 self.modal_layer.open(AddItemModal::new(cat_name, tags));
             }
             Action::ShowEditCategoryModal(cat_name) => {
@@ -228,7 +228,7 @@ impl WeightedScoreTracker {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let tags = model.tags().values().cloned().collect();
+        let tags = model.ordered_tags();
         self.modal_layer.open(EditItemModal::new(
             category,
             item_name,
@@ -241,7 +241,7 @@ impl WeightedScoreTracker {
     }
 
     fn open_tag_manager(&mut self) {
-        let tags = self.service.model().tags().values().cloned().collect();
+        let tags = self.service.model().ordered_tags();
         self.modal_layer.open(TagManagerModal::new(tags));
     }
 }

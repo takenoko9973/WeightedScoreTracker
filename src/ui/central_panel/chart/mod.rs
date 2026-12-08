@@ -152,7 +152,7 @@ impl WeightedScoreChart {
         if uses_default_y_bounds {
             plot = plot.default_y_bounds(y_range.min_y, y_range.max_y);
         } else {
-            // 空履歴や同値履歴などで Y 軸の上下限に有効な幅がなければ、default_y_bounds は使えない。
+            // 主に空履歴で、Y 軸の上下限に有効な幅がない場合は default_y_bounds を使えない。
             plot = plot.include_y(y_range.max_y).include_y(y_range.min_y);
         }
 
@@ -261,7 +261,7 @@ impl WeightedScoreChart {
 }
 
 // =================================================================
-// 空・同値履歴での Y 軸表示範囲の復帰
+// Y 軸の上下限に有効な幅がない場合の表示範囲の復帰
 // =================================================================
 
 fn restore_fallback_y_bounds(

@@ -1,5 +1,5 @@
-use super::item_form::ItemFormFields;
-use super::{Modal, ModalResult, show_tag_chips, sort_tags};
+use super::item_form::{ItemFormFields, show_tag_chips};
+use super::{Modal, ModalResult};
 use crate::domain::{DEFAULT_DECAY_RATE, MAX_DECAY_RATE, MIN_DECAY_RATE, TagData};
 use crate::ui::action::Action;
 use crate::ui::ime::ImeFocusExtension;
@@ -15,8 +15,7 @@ pub struct AddItemModal {
 }
 
 impl AddItemModal {
-    pub fn new(cat_name: String, mut tags: Vec<TagData>) -> Self {
-        sort_tags(&mut tags);
+    pub fn new(cat_name: String, tags: Vec<TagData>) -> Self {
         Self {
             target_cat: cat_name,
             fields: ItemFormFields {
@@ -88,21 +87,5 @@ impl Modal for AddItemModal {
                 });
             });
         result
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::toggle_tag;
-    use super::*;
-
-    #[test]
-    fn toggling_tag_adds_and_removes_id_without_duplicates() {
-        let mut modal = AddItemModal::new("Cat".to_string(), Vec::new());
-        toggle_tag(&mut modal.fields.selected_tag_ids, 3, true);
-        toggle_tag(&mut modal.fields.selected_tag_ids, 3, true);
-        assert_eq!(modal.fields.selected_tag_ids, vec![3]);
-        toggle_tag(&mut modal.fields.selected_tag_ids, 3, false);
-        assert!(modal.fields.selected_tag_ids.is_empty());
     }
 }

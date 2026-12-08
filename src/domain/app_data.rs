@@ -267,8 +267,14 @@ impl AppData {
     }
 
     // =================================================================
-    // 共通タグの更新と ID 割り当て
+    // 共通タグの表示順・更新・ID 割り当て
     // =================================================================
+
+    pub fn ordered_tags(&self) -> Vec<TagData> {
+        let mut tags: Vec<_> = self.tags.values().cloned().collect();
+        tags.sort_by(|a, b| a.name.cmp(&b.name));
+        tags
+    }
 
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {
         let name = normalize_tag_name(name)?;

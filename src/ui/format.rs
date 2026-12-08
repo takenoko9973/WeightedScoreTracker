@@ -63,7 +63,7 @@ fn format_float_string(s: &str) -> String {
         // 整数に変換すると消える負号を残す。
         int_part.to_owned()
     } else {
-        let Ok(value) = int_part.parse::<i64>() else {
+        let Ok(value) = int_part.parse::<i128>() else {
             return s.to_owned();
         };
         value.to_formatted_string(&Locale::en)
@@ -103,6 +103,11 @@ mod tests {
     fn float_default_precision_is_two_digits() {
         assert_eq!(12.3_f64.to_comma(), "12.30");
         assert_eq!(12.3_f32.to_comma(), "12.30");
+    }
+
+    #[test]
+    fn float_formats_with_commas_when_i64_max_rounds_up() {
+        assert_eq!((i64::MAX as f64).to_comma(), "9,223,372,036,854,775,808.00");
     }
 
     #[test]

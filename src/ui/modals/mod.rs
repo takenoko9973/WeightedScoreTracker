@@ -7,7 +7,6 @@ pub mod error;
 mod item_form;
 pub mod tag_manager;
 
-use crate::domain::{TagData, TagId};
 use crate::ui::action::Action;
 use crate::ui::modals::error::ErrorModal;
 use crate::ui::state::UiState;
@@ -97,48 +96,4 @@ pub(super) fn modal_window(title: &str) -> egui::Window<'_> {
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-}
-
-// =================================================================
-// 項目フォームのタグ候補と選択状態
-// =================================================================
-
-fn show_tag_chips(
-    ui: &mut egui::Ui,
-    available_tags: &[TagData],
-    selected_tag_ids: &mut Vec<TagId>,
-) {
-    ui.horizontal_wrapped(|ui| {
-        for tag in available_tags {
-            let selected = selected_tag_ids.contains(&tag.id);
-            if tag_chip(ui, tag, selected).clicked() {
-                toggle_tag(selected_tag_ids, tag.id, !selected);
-            }
-        }
-    });
-}
-
-fn tag_chip(ui: &mut egui::Ui, tag: &TagData, selected: bool) -> egui::Response {
-    let color = egui::Color32::from_rgb(tag.color[0], tag.color[1], tag.color[2]);
-    ui.add(
-        egui::Button::new((egui::RichText::new("●").color(color), tag.name.as_str()))
-            .selected(selected)
-            .corner_radius(ui.spacing().interact_size.y / 2.0)
-            .truncate(),
-    )
-    .on_hover_text(&tag.name)
-}
-
-fn toggle_tag(selected_tag_ids: &mut Vec<TagId>, id: TagId, selected: bool) {
-    if selected {
-        if !selected_tag_ids.contains(&id) {
-            selected_tag_ids.push(id);
-        }
-    } else {
-        selected_tag_ids.retain(|tag_id| *tag_id != id);
-    }
-}
-
-fn sort_tags(tags: &mut [TagData]) {
-    tags.sort_by(|a, b| a.name.cmp(&b.name));
 }

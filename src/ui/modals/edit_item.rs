@@ -1,5 +1,5 @@
-use super::item_form::ItemFormFields;
-use super::{Modal, ModalResult, show_tag_chips, sort_tags};
+use super::item_form::{ItemFormFields, show_tag_chips};
+use super::{Modal, ModalResult};
 use crate::domain::{MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
 use crate::ui::action::Action;
 use crate::ui::ime::ImeFocusExtension;
@@ -26,9 +26,8 @@ impl EditItemModal {
         current_subtitle: String,
         current_tag_ids: Vec<TagId>,
         categories: Vec<String>,
-        mut tags: Vec<TagData>,
+        tags: Vec<TagData>,
     ) -> Self {
-        sort_tags(&mut tags);
         Self {
             target_cat: cat_name.clone(),
             target_item: item_name.clone(),
@@ -148,7 +147,6 @@ impl Modal for EditItemModal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::toggle_tag;
     use super::*;
 
     fn tag(id: TagId, name: &str) -> TagData {
@@ -160,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn current_tags_are_loaded_and_can_be_added_or_removed() {
+    fn current_tags_are_loaded_and_updated_selection_is_submitted() {
         let mut modal = EditItemModal::new(
             "Cat".to_string(),
             "Item".to_string(),
@@ -172,10 +170,7 @@ mod tests {
         );
 
         assert_eq!(modal.fields.selected_tag_ids, vec![1]);
-        toggle_tag(&mut modal.fields.selected_tag_ids, 2, true);
-        toggle_tag(&mut modal.fields.selected_tag_ids, 1, false);
-
-        assert_eq!(modal.fields.selected_tag_ids, vec![2]);
+        modal.fields.selected_tag_ids = vec![2];
 
         let action = modal.build_update_action();
         match action {

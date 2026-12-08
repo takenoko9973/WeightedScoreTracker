@@ -18,8 +18,7 @@ pub(crate) const CHART_SETTINGS_STORAGE_KEY: &str = "weighted_score_tracker.char
 
 pub struct CentralPanel {
     score_input_text: String,
-    weighted_average_mode: WeightedAverageMode,
-    show_weighted_std_band: bool,
+    chart_settings: ChartSettings,
 
     selected_index: Option<usize>,
     scroll_req_index: Option<usize>,
@@ -34,8 +33,7 @@ impl CentralPanel {
 
         Self {
             score_input_text: String::new(),
-            weighted_average_mode: chart_settings.average_mode,
-            show_weighted_std_band: chart_settings.show_std_band,
+            chart_settings,
 
             selected_index: None,
             scroll_req_index: None,
@@ -80,7 +78,7 @@ impl CentralPanel {
                     cat_name,
                     item_name,
                     item_data,
-                    self.weighted_average_mode,
+                    self.chart_settings.average_mode,
                 );
                 Self::draw_header(ui, &chart_data.stats);
                 ui.separator();
@@ -92,10 +90,7 @@ impl CentralPanel {
                         stats: &chart_data.stats,
                         plot_params: &chart_data.plot_params,
                         stats_series: chart_data.stats_series.as_deref().unwrap_or_default(),
-                        settings: ChartSettings {
-                            average_mode: self.weighted_average_mode,
-                            show_std_band: self.show_weighted_std_band,
-                        },
+                        settings: self.chart_settings,
                         reset_bounds,
                         selected_index: &mut self.selected_index,
                         scroll_req_index: &mut self.scroll_req_index,
@@ -191,20 +186,20 @@ impl CentralPanel {
             .show(ui, |ui| {
                 ui.label("加重平均");
                 egui::ComboBox::from_id_salt("weighted_average_mode")
-                    .selected_text(self.weighted_average_mode.label())
+                    .selected_text(self.chart_settings.average_mode.label())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
-                            &mut self.weighted_average_mode,
+                            &mut self.chart_settings.average_mode,
                             WeightedAverageMode::Hidden,
                             WeightedAverageMode::Hidden.label(),
                         );
                         ui.selectable_value(
-                            &mut self.weighted_average_mode,
+                            &mut self.chart_settings.average_mode,
                             WeightedAverageMode::Current,
                             WeightedAverageMode::Current.label(),
                         );
                         ui.selectable_value(
-                            &mut self.weighted_average_mode,
+                            &mut self.chart_settings.average_mode,
                             WeightedAverageMode::History,
                             WeightedAverageMode::History.label(),
                         );
@@ -213,19 +208,15 @@ impl CentralPanel {
 
                 ui.label("加重標準偏差帯");
                 ui.add_enabled(
-                    self.weighted_average_mode != WeightedAverageMode::Hidden,
-                    egui::Checkbox::new(&mut self.show_weighted_std_band, "表示"),
+                    self.chart_settings.average_mode != WeightedAverageMode::Hidden,
+                    egui::Checkbox::new(&mut self.chart_settings.show_std_band, "表示"),
                 );
                 ui.end_row();
             });
     }
 
     pub(crate) fn save(&self, storage: &mut dyn eframe::Storage) {
-        let chart_settings = ChartSettings {
-            average_mode: self.weighted_average_mode,
-            show_std_band: self.show_weighted_std_band,
-        };
-        eframe::set_value(storage, CHART_SETTINGS_STORAGE_KEY, &chart_settings);
+        eframe::set_value(storage, CHART_SETTINGS_STORAGE_KEY, &self.chart_settings);
     }
 
     // =================================================================
@@ -301,8 +292,11 @@ mod tests {
     #[test]
     fn central_panel_defaults_to_current_average_without_std_band() {
         let panel = CentralPanel::new(None);
-        assert_eq!(panel.weighted_average_mode, WeightedAverageMode::Current);
-        assert!(!panel.show_weighted_std_band);
+        assert_eq!(
+            panel.chart_settings.average_mode,
+            WeightedAverageMode::Current
+        );
+        assert!(!panel.chart_settings.show_std_band);
     }
 
     #[test]
@@ -351,7 +345,7 @@ mod tests {
                 "Cat",
                 "Item",
                 model.get_item("Cat", "Item").unwrap(),
-                panel.weighted_average_mode,
+                panel.chart_settings.average_mode,
             );
             assert!(reset_bounds);
         }

@@ -148,8 +148,8 @@ impl TrackerModel {
     // 共通タグの参照と更新
     // =================================================================
 
-    pub fn tags(&self) -> &std::collections::HashMap<TagId, TagData> {
-        &self.data.tags
+    pub fn ordered_tags(&self) -> Vec<TagData> {
+        self.data.ordered_tags()
     }
 
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {

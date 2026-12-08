@@ -2,7 +2,7 @@ pub mod category_list;
 mod filter;
 mod item_row;
 
-use crate::domain::{TagData, TrackerModel};
+use crate::domain::{AppData, TrackerModel};
 use crate::ui::action::Action;
 use crate::ui::state::{ItemSort, UiState};
 use eframe::egui::{self, Align, Layout};
@@ -42,7 +42,7 @@ impl SidePanel {
                 }
 
                 egui::Panel::top("header_panel").show(ui, |ui| {
-                    if let Some(header_action) = show_header(ui, &model.data.tags, state) {
+                    if let Some(header_action) = show_header(ui, &model.data, state) {
                         action = Some(header_action);
                     }
                 });
@@ -64,11 +64,7 @@ impl SidePanel {
 // カテゴリ追加・タグ管理と一覧の絞り込み・並び順
 // =================================================================
 
-fn show_header(
-    ui: &mut egui::Ui,
-    tags: &std::collections::HashMap<crate::domain::TagId, TagData>,
-    state: &mut UiState,
-) -> Option<Action> {
+fn show_header(ui: &mut egui::Ui, data: &AppData, state: &mut UiState) -> Option<Action> {
     let mut action = None;
     let button_width = 28.0;
 
@@ -95,9 +91,7 @@ fn show_header(
         };
         ui.menu_button(filter_label, |ui| {
             ui.set_min_width(150.0);
-            let mut sorted_tags: Vec<_> = tags.values().collect();
-            sorted_tags.sort_by(|a, b| a.name.cmp(&b.name));
-            for tag in sorted_tags {
+            for tag in data.ordered_tags() {
                 let mut selected = state.selected_tag_ids.contains(&tag.id);
                 let mut changed = false;
                 ui.horizontal(|ui| {

@@ -1,4 +1,4 @@
-use super::{Modal, ModalResult, sort_tags};
+use super::{Modal, ModalResult};
 use crate::domain::TagData;
 use crate::ui::action::Action;
 use eframe::egui;
@@ -10,8 +10,7 @@ pub struct TagManagerModal {
 }
 
 impl TagManagerModal {
-    pub fn new(mut tags: Vec<TagData>) -> Self {
-        sort_tags(&mut tags);
+    pub fn new(tags: Vec<TagData>) -> Self {
         Self {
             tags,
             new_name: String::new(),
