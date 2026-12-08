@@ -66,33 +66,7 @@ impl WeightedScoreTracker {
             Action::ShowEditCategoryModal(cat_name) => {
                 self.modal_layer.open(EditCategoryModal::new(cat_name));
             }
-            Action::ShowEditItemModal {
-                category: cat_name,
-                item: item_name,
-            } => {
-                // モーダルに編集用の値を渡し、確定まではモデルに反映しない。
-                match self.service.model().get_item(&cat_name, &item_name) {
-                    Ok(item) => {
-                        let decay_rate = item.decay_rate;
-                        let subtitle = item.subtitle.clone();
-                        let tag_ids = item.tag_ids.clone();
-                        let categories: Vec<_> = self
-                            .service
-                            .model()
-                            .data
-                            .ordered_category_names()
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect();
-                        let tags = self.service.model().tags().values().cloned().collect();
-
-                        self.modal_layer.open(EditItemModal::new(
-                            cat_name, item_name, decay_rate, subtitle, tag_ids, categories, tags,
-                        ));
-                    }
-                    Err(e) => self.state.error_message = Some(e.to_string()),
-                }
-            }
+            Action::ShowEditItemModal { category, item } => self.open_edit_item(category, item),
             Action::ShowDeleteCategoryConfirm(cat_name) => {
                 self.modal_layer
                     .open(ConfirmationModal::new_delete_category(cat_name));
@@ -232,6 +206,38 @@ impl WeightedScoreTracker {
             self.state.selected_tag_ids.remove(&id);
             self.open_tag_manager();
         }
+    }
+
+    // =================================================================
+    // 項目編集とタグ管理のモーダル準備
+    // =================================================================
+
+    fn open_edit_item(&mut self, category: String, item_name: String) {
+        let model = self.service.model();
+        let item = match model.get_item(&category, &item_name) {
+            Ok(item) => item,
+            Err(err) => {
+                self.state.error_message = Some(err.to_string());
+                return;
+            }
+        };
+
+        let categories = model
+            .data
+            .ordered_category_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let tags = model.tags().values().cloned().collect();
+        self.modal_layer.open(EditItemModal::new(
+            category,
+            item_name,
+            item.decay_rate,
+            item.subtitle.clone(),
+            item.tag_ids.clone(),
+            categories,
+            tags,
+        ));
     }
 
     fn open_tag_manager(&mut self) {

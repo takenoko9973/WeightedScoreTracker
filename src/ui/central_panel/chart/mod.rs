@@ -1,10 +1,12 @@
+mod cache;
 mod model;
 
+pub(super) use self::cache::CachedItemChartData;
+use self::model::PlotParams;
 use self::model::{
     BAR_BASE_COLOR, BandPoints, ChartModel, fallback_y_bounds, fallback_y_transform,
     find_clicked_bar,
 };
-pub(super) use self::model::{PlotParams, calculate_plot_params};
 use crate::domain::{ScoreEntry, StatsPoint, WeightedStats};
 use crate::ui::format::CommaDisplay;
 use eframe::egui;
@@ -277,7 +279,7 @@ fn restore_fallback_y_bounds(
         return;
     }
 
-    // 幅のない上下限を egui_plot の初期化で補正し、Y 軸を初期表示と同じ範囲に戻す。
+    // Y 軸を初期表示と同じ範囲に戻し、X 軸の表示範囲を保つ。
     let bounds = fallback_y_bounds(*memory.bounds(), *memory.transform().frame(), min_y, max_y);
     memory.set_bounds(bounds);
     memory.auto_bounds.x = reset_bounds || memory.auto_bounds.x;

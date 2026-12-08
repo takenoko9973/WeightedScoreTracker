@@ -1,5 +1,6 @@
 pub mod category_list;
 mod filter;
+mod item_row;
 
 use crate::domain::{TagData, TrackerModel};
 use crate::ui::action::Action;

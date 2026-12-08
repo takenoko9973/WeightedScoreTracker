@@ -81,11 +81,13 @@ src/
     │   ├── score_input.rs
     │   └── chart/
     │       ├── mod.rs      # グラフの描画と操作
+    │       ├── cache.rs    # 項目ごとの加重統計と Y 軸範囲のキャッシュ
     │       └── model.rs    # プロットデータ、Y 軸範囲、クリック判定
     ├── side_panel/
     │   ├── mod.rs
     │   ├── category_list.rs
-    │   └── filter.rs      # 検索、タグ絞り込み、並び替え
+    │   ├── filter.rs      # 検索、タグ絞り込み、並び替え
+    │   └── item_row.rs    # 項目行とタグの表示
     └── modals/
         ├── mod.rs
         ├── add_category.rs
@@ -94,8 +96,11 @@ src/
         ├── edit_category.rs
         ├── edit_item.rs
         ├── error.rs
+        ├── item_form.rs
         └── tag_manager.rs
 ```
+
+Linux から Windows 用実行ファイルを作成する `scripts/build-windows.sh` は、Cargo の成果物情報を読むために `jq` を使用します。Dev Container には `jq` が含まれます。
 
 ## ライセンス
 
