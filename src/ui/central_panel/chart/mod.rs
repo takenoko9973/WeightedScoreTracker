@@ -4,7 +4,7 @@ mod model;
 pub(super) use self::cache::CachedItemChartData;
 use self::model::PlotParams;
 use self::model::{
-    BAR_BASE_COLOR, BandPoints, ChartModel, fallback_y_bounds, fallback_y_transform,
+    BAR_BASE_COLOR, BandPoints, BarClick, ChartModel, fallback_y_bounds, fallback_y_transform,
     find_clicked_bar,
 };
 use crate::domain::{ScoreEntry, StatsPoint, WeightedStats};
@@ -85,10 +85,13 @@ impl WeightedScoreChart {
             props.settings,
             *props.selected_index,
         );
-        let clicked_index = self.draw_plot(ui, model, props.plot_params, props.reset_bounds);
+        let bar_click = self.draw_plot(ui, model, props.plot_params, props.reset_bounds);
 
-        if let Some(index) = clicked_index {
-            let selection = (index != usize::MAX).then_some(index);
+        if let Some(bar_click) = bar_click {
+            let selection = match bar_click {
+                BarClick::Select(index) => Some(index),
+                BarClick::ClearSelection => None,
+            };
             *props.selected_index = selection;
             *props.scroll_req_index = selection;
         }
@@ -99,7 +102,7 @@ impl WeightedScoreChart {
         plot_response: &PlotResponse<()>,
         boundaries: &[f64],
         width: f64,
-    ) -> Option<usize> {
+    ) -> Option<BarClick> {
         if plot_response.response.clicked()
             && let Some(position) = plot_response.response.interact_pointer_pos()
         {
@@ -119,7 +122,7 @@ impl WeightedScoreChart {
         model: ChartModel,
         y_range: &PlotParams,
         reset_bounds: bool,
-    ) -> Option<usize> {
+    ) -> Option<BarClick> {
         let ChartModel {
             bars,
             boundaries,
@@ -282,7 +285,7 @@ fn restore_fallback_y_bounds(
     // Y 軸を初期表示と同じ範囲に戻し、X 軸の表示範囲を保つ。
     let bounds = fallback_y_bounds(*memory.bounds(), *memory.transform().frame(), min_y, max_y);
     memory.set_bounds(bounds);
-    memory.auto_bounds.x = reset_bounds || memory.auto_bounds.x;
+    memory.auto_bounds.x |= reset_bounds;
     memory.auto_bounds.y = false;
     memory.store(ctx, plot_id);
 }

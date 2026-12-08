@@ -36,13 +36,24 @@ fn item_matches_query(
     tags: &HashMap<TagId, TagData>,
     lowercase_query: &str,
 ) -> bool {
-    contains_lowercase_query(item_name, lowercase_query)
-        || contains_lowercase_query(&item.subtitle, lowercase_query)
-        || item
-            .tag_ids
-            .iter()
-            .filter_map(|id| tags.get(id))
-            .any(|tag| contains_lowercase_query(&tag.name, lowercase_query))
+    if lowercase_query.is_empty() {
+        return true;
+    }
+
+    let text_matches = contains_lowercase_query(item_name, lowercase_query)
+        || contains_lowercase_query(&item.subtitle, lowercase_query);
+    text_matches || matches_any_tag_name(&item.tag_ids, tags, lowercase_query)
+}
+
+fn matches_any_tag_name(
+    tag_ids: &[TagId],
+    tags: &HashMap<TagId, TagData>,
+    lowercase_query: &str,
+) -> bool {
+    tag_ids
+        .iter()
+        .filter_map(|id| tags.get(id))
+        .any(|tag| contains_lowercase_query(&tag.name, lowercase_query))
 }
 
 fn matches_selected_tags(item: &ItemData, selected_tag_ids: &HashSet<TagId>) -> bool {
@@ -50,7 +61,7 @@ fn matches_selected_tags(item: &ItemData, selected_tag_ids: &HashSet<TagId>) -> 
 }
 
 fn contains_lowercase_query(text: &str, lowercase_query: &str) -> bool {
-    lowercase_query.is_empty() || text.to_lowercase().contains(lowercase_query)
+    text.to_lowercase().contains(lowercase_query)
 }
 
 // =================================================================

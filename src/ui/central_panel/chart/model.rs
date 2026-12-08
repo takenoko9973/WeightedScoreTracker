@@ -285,13 +285,21 @@ pub(super) fn fallback_y_bounds(
 // クリックした棒の判定
 // =================================================================
 
-pub(super) fn find_clicked_bar(x: f64, width: f64, boundaries: &[f64]) -> Option<usize> {
-    // 範囲外クリックによる選択解除を、棒に当たらなかった場合の None と区別する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BarClick {
+    Select(usize),
+    ClearSelection,
+}
+
+pub(super) fn find_clicked_bar(x: f64, width: f64, boundaries: &[f64]) -> Option<BarClick> {
     if !(0.0..=width).contains(&x) {
-        return Some(usize::MAX);
+        return Some(BarClick::ClearSelection);
     }
 
-    boundaries.iter().position(|&end_x| x < end_x)
+    boundaries
+        .iter()
+        .position(|&end_x| x < end_x)
+        .map(BarClick::Select)
 }
 
 #[cfg(test)]
@@ -332,12 +340,27 @@ mod tests {
     fn chart_click_distinguishes_bars_and_outside_plot() {
         let boundaries = [0.25, 0.75, 1.75];
 
-        assert_eq!(find_clicked_bar(0.0, 1.75, &boundaries), Some(0));
-        assert_eq!(find_clicked_bar(0.25, 1.75, &boundaries), Some(1));
-        assert_eq!(find_clicked_bar(1.0, 1.75, &boundaries), Some(2));
+        assert_eq!(
+            find_clicked_bar(0.0, 1.75, &boundaries),
+            Some(BarClick::Select(0))
+        );
+        assert_eq!(
+            find_clicked_bar(0.25, 1.75, &boundaries),
+            Some(BarClick::Select(1))
+        );
+        assert_eq!(
+            find_clicked_bar(1.0, 1.75, &boundaries),
+            Some(BarClick::Select(2))
+        );
         assert_eq!(find_clicked_bar(1.75, 1.75, &boundaries), None);
-        assert_eq!(find_clicked_bar(-0.1, 1.75, &boundaries), Some(usize::MAX));
-        assert_eq!(find_clicked_bar(2.0, 1.75, &boundaries), Some(usize::MAX));
+        assert_eq!(
+            find_clicked_bar(-0.1, 1.75, &boundaries),
+            Some(BarClick::ClearSelection)
+        );
+        assert_eq!(
+            find_clicked_bar(2.0, 1.75, &boundaries),
+            Some(BarClick::ClearSelection)
+        );
     }
 
     // =================================================================

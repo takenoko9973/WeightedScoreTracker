@@ -33,7 +33,8 @@ impl ScoreInput {
                         })
                     });
 
-                if (is_clicked_button || is_enter) && !input_text.is_empty() {
+                let submitted = is_clicked_button || is_enter;
+                if submitted && !input_text.is_empty() {
                     action = Some(Action::AddScore(input_text.clone()));
                 }
             });
