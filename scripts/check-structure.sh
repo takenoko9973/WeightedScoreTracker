@@ -75,11 +75,11 @@ BEGIN {
     boundary = "(^|[^[:alnum:]_])"
     end_word = "([^[:alnum:]_]|$)"
     crate = "crate[[:blank:]]*::[[:blank:]]*"
-    gui = "(eframe|egui|egui_plot)"
+    gui = "(eframe|egui|egui_plot|wgpu|winit)"
     forbidden["domain"] = boundary "(" crate "(application|infrastructure|ui)|" gui "|serde_json|num_format)" end_word
-    forbidden["application"] = boundary "(" crate "(infrastructure|ui)|" gui "|serde_json)" end_word
-    forbidden["infrastructure"] = boundary "(" crate "ui|" gui "|num_format)" end_word
-    forbidden["ui"] = boundary crate "(application|infrastructure)" end_word
+    forbidden["application"] = boundary "(" crate "(infrastructure|ui)|" gui "|serde|serde_json|chrono)" end_word
+    forbidden["infrastructure"] = boundary "(" crate "ui|" gui "|serde|chrono|num_format)" end_word
+    forbidden["ui"] = boundary "(" crate "(application|infrastructure)|serde_json|wgpu|winit)" end_word
     unsafe_allowance = "#[[:space:]]*!?[[:space:]]*\\[[[:space:]]*allow[[:space:]]*\\(([^)]*,)?[[:space:]]*unsafe_[[:alnum:]_]+"
     separator_pattern = "^[[:blank:]]*// "
     for (i = 0; i < 65; i++) separator_pattern = separator_pattern "="

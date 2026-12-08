@@ -8,11 +8,12 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $guiCrates = '\b(eframe|egui|egui_plot)\b'
+$backendCrates = '\b(wgpu|winit)\b'
 $forbiddenDependencies = @{
-    domain = "\bcrate\s*::\s*(application|infrastructure|ui)\b|$guiCrates|\b(serde_json|num_format)\b"
-    application = "\bcrate\s*::\s*(infrastructure|ui)\b|$guiCrates|\bserde_json\b"
-    infrastructure = "\bcrate\s*::\s*ui\b|$guiCrates|\bnum_format\b"
-    ui = '\bcrate\s*::\s*(application|infrastructure)\b'
+    domain = "\bcrate\s*::\s*(application|infrastructure|ui)\b|$guiCrates|$backendCrates|\b(serde_json|num_format)\b"
+    application = "\bcrate\s*::\s*(infrastructure|ui)\b|$guiCrates|$backendCrates|\b(serde|serde_json|chrono)\b"
+    infrastructure = "\bcrate\s*::\s*ui\b|$guiCrates|$backendCrates|\b(serde|chrono|num_format)\b"
+    ui = "\bcrate\s*::\s*(application|infrastructure)\b|$backendCrates|\bserde_json\b"
 }
 $unsafeAllowance = '#\s*!?\s*\[\s*allow\s*\((?:[^)]*,)?\s*unsafe_[a-zA-Z0-9_]+\b'
 $separator = '// ' + ('=' * 65)
