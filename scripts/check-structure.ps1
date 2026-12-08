@@ -9,9 +9,9 @@ Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $guiCrates = '\b(eframe|egui|egui_plot)\b'
 $forbiddenDependencies = @{
-    domain = "\bcrate\s*::\s*(application|infrastructure|ui)\b|$guiCrates"
-    application = "\bcrate\s*::\s*(infrastructure|ui)\b|$guiCrates"
-    infrastructure = "\bcrate\s*::\s*ui\b|$guiCrates"
+    domain = "\bcrate\s*::\s*(application|infrastructure|ui)\b|$guiCrates|\b(serde_json|num_format)\b"
+    application = "\bcrate\s*::\s*(infrastructure|ui)\b|$guiCrates|\bserde_json\b"
+    infrastructure = "\bcrate\s*::\s*ui\b|$guiCrates|\bnum_format\b"
     ui = '\bcrate\s*::\s*(application|infrastructure)\b'
 }
 $unsafeAllowance = '#\s*!?\s*\[\s*allow\s*\((?:[^)]*,)?\s*unsafe_[a-zA-Z0-9_]+\b'

@@ -76,9 +76,9 @@ BEGIN {
     end_word = "([^[:alnum:]_]|$)"
     crate = "crate[[:blank:]]*::[[:blank:]]*"
     gui = "(eframe|egui|egui_plot)"
-    forbidden["domain"] = boundary "(" crate "(application|infrastructure|ui)|" gui ")" end_word
-    forbidden["application"] = boundary "(" crate "(infrastructure|ui)|" gui ")" end_word
-    forbidden["infrastructure"] = boundary "(" crate "ui|" gui ")" end_word
+    forbidden["domain"] = boundary "(" crate "(application|infrastructure|ui)|" gui "|serde_json|num_format)" end_word
+    forbidden["application"] = boundary "(" crate "(infrastructure|ui)|" gui "|serde_json)" end_word
+    forbidden["infrastructure"] = boundary "(" crate "ui|" gui "|num_format)" end_word
     forbidden["ui"] = boundary crate "(application|infrastructure)" end_word
     unsafe_allowance = "#[[:space:]]*!?[[:space:]]*\\[[[:space:]]*allow[[:space:]]*\\(([^)]*,)?[[:space:]]*unsafe_[[:alnum:]_]+"
     separator_pattern = "^[[:blank:]]*// "

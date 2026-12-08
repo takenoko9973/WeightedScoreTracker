@@ -23,18 +23,31 @@ pub fn calculate_stats(scores: &[ScoreEntry], decay_rate: f64) -> WeightedStats 
 
     let count = scores.len();
     let weights = generate_weight(decay_rate, count);
-    let score_values = scores.iter().map(|s| s.score as f64).collect::<Vec<_>>();
+    let base = scores[count - 1].score;
+    let offsets: Vec<_> = scores.iter().map(|s| score_offset(s.score, base)).collect();
 
     let weight_sum = weights.iter().sum();
-    let mean = weighted_mean(&score_values, &weights, weight_sum);
-    let std = weighted_std(&score_values, &weights, weight_sum, mean);
+    let mean_offset = weighted_mean(&offsets, &weights, weight_sum);
+    let std = weighted_std(&offsets, &weights, weight_sum, mean_offset);
 
     WeightedStats {
-        mean,
+        mean: mean_from_offset(base, mean_offset),
         std,
         count,
         weights,
     }
+}
+
+fn score_offset(score: i64, base: i64) -> f64 {
+    // f64 に変換する前に差を取り、大きな整数同士の小さな差を保持する。
+    (i128::from(score) - i128::from(base)) as f64
+}
+
+fn mean_from_offset(base: i64, mean_offset: f64) -> f64 {
+    let rounded_base = base as f64;
+    // 基準値の丸めで失った分も足してから、絶対値の平均を丸める。
+    let rounding_residual = (i128::from(base) - rounded_base as i128) as f64;
+    rounded_base + (mean_offset + rounding_residual)
 }
 
 fn generate_weight(decay_rate: f64, n: usize) -> Vec<f64> {
@@ -76,29 +89,25 @@ pub struct StatsPoint {
 pub fn calculate_stats_series(scores: &[ScoreEntry], decay_rate: f64) -> Vec<StatsPoint> {
     let mut series = Vec::with_capacity(scores.len());
     let mut weight_sum = 0.0;
-    let mut mean = 0.0;
+    let mut previous_score = 0;
+    let mut mean_offset = 0.0;
     let mut weighted_m2 = 0.0;
 
-    for (index, entry) in scores.iter().enumerate() {
-        let score = entry.score as f64;
+    for entry in scores {
         let previous_weight_sum = weight_sum * decay_rate;
         let new_weight_sum = previous_weight_sum + 1.0;
+        let previous_weight_fraction = previous_weight_sum / new_weight_sum;
+        // 最新スコアを基準にすると、過去の大きなスコアが減衰しても最新値の精度を保てる。
+        let previous_offset = score_offset(previous_score, entry.score) + mean_offset;
+        mean_offset = previous_offset * previous_weight_fraction;
+        weighted_m2 = weighted_m2 * decay_rate + previous_offset.powi(2) * previous_weight_fraction;
 
-        if index == 0 {
-            mean = score;
-        } else {
-            // 直前までの全重みを減衰させてから、新しいスコアを重み1で追加する。
-            let delta = score - mean;
-            weighted_m2 =
-                weighted_m2 * decay_rate + delta * delta * previous_weight_sum / new_weight_sum;
-            mean += delta / new_weight_sum;
-        }
-
+        previous_score = entry.score;
         weight_sum = new_weight_sum;
         // 重み付き偏差平方和を直接更新するため、分散の差し引きによる負値を生じさせない。
         let variance = weighted_m2 / weight_sum;
         series.push(StatsPoint {
-            mean,
+            mean: mean_from_offset(entry.score, mean_offset),
             std: variance.sqrt(),
         });
     }
@@ -250,6 +259,24 @@ mod tests {
 
         assert_close(final_point.mean, mean);
         assert_close(final_point.std, std);
+    }
+
+    #[test]
+    fn adjacent_scores_above_f64_integer_precision_have_nonzero_std() {
+        let scores = score_entries(&[1_i64 << 53, (1_i64 << 53) + 1]);
+
+        assert_close(calculate_stats(&scores, 1.0).std, 0.5);
+        assert_close(calculate_stats_series(&scores, 1.0)[1].std, 0.5);
+    }
+
+    #[test]
+    fn large_scores_keep_a_representable_mean_when_the_base_is_rounded() {
+        let base = 1_i64 << 53;
+        let scores = score_entries(&[base + 3, base + 1]);
+        let mean = (base + 2) as f64;
+
+        assert_eq!(calculate_stats(&scores, 1.0).mean, mean);
+        assert_eq!(calculate_stats_series(&scores, 1.0)[1].mean, mean);
     }
 
     #[test]

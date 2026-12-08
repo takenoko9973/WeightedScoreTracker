@@ -13,6 +13,7 @@ RUN apt-get update; \
         pkg-config \
         libssl-dev \
         mingw-w64 \
+        jq \
         # eframe用ライブラリ
         libxcb-render0-dev \
         libxcb-shape0-dev \

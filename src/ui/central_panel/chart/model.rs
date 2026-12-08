@@ -240,10 +240,32 @@ pub(in crate::ui::central_panel) fn calculate_plot_params(
     let max_y = max_score as f64 + padding;
     let min_y = (min_score as f64 - padding).max(0.0);
 
+    if !scores.is_empty() && min_y == max_y {
+        let (min_y, max_y) = expanded_y_bounds(min_y);
+        return PlotParams { max_y, min_y };
+    }
+
     PlotParams { max_y, min_y }
 }
 
+fn expanded_y_bounds(center: f64) -> (f64, f64) {
+    let min_y = center - 0.5;
+    let max_y = center + 0.5;
+    if min_y < center && center < max_y {
+        return (min_y, max_y);
+    }
+
+    // 大きなスコアでは固定の半幅が丸めで消えるため、中心値に比例する幅を取る。
+    let half_width = center.abs() * 1e-6;
+    (center - half_width, center + half_width)
+}
+
 pub(super) fn fallback_y_transform(frame: egui::Rect, min_y: f64, max_y: f64) -> PlotTransform {
+    let (min_y, max_y) = if min_y >= max_y {
+        expanded_y_bounds(min_y.midpoint(max_y))
+    } else {
+        (min_y, max_y)
+    };
     let bounds = PlotBounds::from_min_max([f64::INFINITY, min_y], [f64::NEG_INFINITY, max_y]);
     PlotTransform::new(frame, bounds, false)
 }
@@ -538,6 +560,22 @@ mod tests {
         let params = calculate_plot_params(&scores, &weights);
         assert_close(params.min_y, 0.0);
         assert_close(params.max_y, 5.5);
+    }
+
+    #[test]
+    fn single_large_scores_have_valid_y_bounds() {
+        let frame = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        for score in [1_i64 << 53, i64::MAX] {
+            let center = score as f64;
+            let params = calculate_plot_params(&score_entries(&[score]), &[1.0]);
+            assert!(params.min_y.is_finite() && params.max_y.is_finite());
+            assert!(params.min_y < params.max_y);
+            assert!((params.min_y..=params.max_y).contains(&center));
+
+            let transform = fallback_y_transform(frame, center, center);
+            assert!(transform.bounds().is_valid());
+            assert!(transform.bounds().range_y().contains(&center));
+        }
     }
 
     #[test]
