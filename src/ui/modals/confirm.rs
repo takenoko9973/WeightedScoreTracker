@@ -1,4 +1,5 @@
 use super::{Modal, ModalResult};
+use crate::domain::ItemKey;
 use crate::ui::action::Action;
 use eframe::egui;
 
@@ -32,17 +33,14 @@ impl ConfirmationModal {
         )
     }
 
-    pub fn new_delete_item(cat_name: String, item_name: String) -> Self {
+    pub fn new_delete_item(target: ItemKey) -> Self {
         Self::new(
             "項目削除",
             format!(
                 "項目「{}」を削除しますか？\nこの項目の履歴データもすべて失われます。",
-                item_name
+                target.item
             ),
-            Action::ExecuteDeleteItem {
-                category: cat_name,
-                item: item_name,
-            },
+            Action::ExecuteDeleteItem(target),
         )
     }
 

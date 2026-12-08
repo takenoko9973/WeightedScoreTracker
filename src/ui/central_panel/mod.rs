@@ -2,7 +2,7 @@ mod chart;
 mod history;
 mod score_input;
 
-use crate::domain::{ItemData, TrackerModel, WeightedStats};
+use crate::domain::{ItemData, ItemKeyRef, TrackerModel, WeightedStats};
 use crate::ui::action::Action;
 use crate::ui::central_panel::chart::{CachedItemChartData, ChartViewProps, WeightedScoreChart};
 pub(crate) use crate::ui::central_panel::chart::{ChartSettings, WeightedAverageMode};
@@ -57,9 +57,7 @@ impl CentralPanel {
                     ui.disable();
                 }
 
-                let (Some(cat_name), Some(item_name)) =
-                    (&model.selection.category, &model.selection.item)
-                else {
+                let Some(selected) = model.selection.current() else {
                     self.cached_chart_data = None;
                     ui.centered_and_justified(|ui| {
                         ui.label("左のリストから項目を選択するか、追加してください");
@@ -67,7 +65,7 @@ impl CentralPanel {
                     return None;
                 };
 
-                let Ok(item_data) = model.data.get_item(cat_name, item_name) else {
+                let Ok(item_data) = model.data.get_item(selected) else {
                     self.cached_chart_data = None;
                     ui.label("項目データ読み込みエラー");
                     return None;
@@ -75,8 +73,7 @@ impl CentralPanel {
 
                 let (chart_data, reset_bounds) = CachedItemChartData::refresh(
                     &mut self.cached_chart_data,
-                    cat_name,
-                    item_name,
+                    selected,
                     item_data,
                     self.chart_settings.average_mode,
                 );
@@ -112,8 +109,8 @@ impl CentralPanel {
                                         let input_action =
                                             ScoreInput::new().show(ui, &mut self.score_input_text);
                                         ui.add_space(INPUT_TO_ITEM_SETTINGS_GAP);
-                                        let settings_action = self
-                                            .draw_item_settings(ui, cat_name, item_name, item_data);
+                                        let settings_action =
+                                            self.draw_item_settings(ui, selected, item_data);
                                         ui.add_space(ITEM_TO_CHART_SETTINGS_GAP);
                                         ui.separator();
                                         self.draw_chart_settings(ui);
@@ -158,8 +155,7 @@ impl CentralPanel {
     fn draw_item_settings(
         &self,
         ui: &mut egui::Ui,
-        cat_name: &str,
-        item_name: &str,
+        selected: ItemKeyRef<'_>,
         item_data: &ItemData,
     ) -> Option<Action> {
         let mut action = None;
@@ -169,7 +165,7 @@ impl CentralPanel {
             ui.label(format!("減衰率 {}", item_data.decay_rate.to_comma_fmt(2)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let clicked = ui.button("設定…").clicked();
-                action = item_settings_action(cat_name, item_name, clicked);
+                action = item_settings_action(selected, clicked);
             });
         });
 
@@ -258,17 +254,14 @@ impl CentralPanel {
     }
 }
 
-fn item_settings_action(cat_name: &str, item_name: &str, clicked: bool) -> Option<Action> {
-    clicked.then(|| Action::ShowEditItemModal {
-        category: cat_name.to_string(),
-        item: item_name.to_string(),
-    })
+fn item_settings_action(target: ItemKeyRef<'_>, clicked: bool) -> Option<Action> {
+    clicked.then(|| Action::ShowEditItemModal(target.into_owned()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::AppData;
+    use crate::domain::{AppData, ItemKey};
 
     // =================================================================
     // 項目・グラフ設定欄の操作と初期値
@@ -276,16 +269,17 @@ mod tests {
 
     #[test]
     fn item_settings_button_dispatches_edit_item_action() {
-        let action = item_settings_action("CatA", "ItemA", true);
+        let target = ItemKeyRef::new("CatA", "ItemA");
+        let action = item_settings_action(target, true);
         assert!(matches!(
             action,
-            Some(Action::ShowEditItemModal { category: cat, item }) if cat == "CatA" && item == "ItemA"
+            Some(Action::ShowEditItemModal(key)) if key.as_key_ref() == target
         ));
     }
 
     #[test]
     fn item_settings_button_no_click_yields_no_action() {
-        let action = item_settings_action("CatA", "ItemA", false);
+        let action = item_settings_action(ItemKeyRef::new("CatA", "ItemA"), false);
         assert!(action.is_none());
     }
 
@@ -320,31 +314,35 @@ mod tests {
         model
             .add_item("Cat", "Item".to_owned(), String::new(), 0.9, Vec::new())
             .unwrap();
-        model.add_score("Cat", "Item", 10).unwrap();
+        model.add_score(ItemKeyRef::new("Cat", "Item"), 10).unwrap();
         let ctx = egui::Context::default();
         let mut panel = CentralPanel::new(None);
 
-        for item_name in [None, Some("Missing".to_owned())] {
-            model.select_item("Cat".to_owned(), "Item".to_owned());
+        for selection in [None, Some(ItemKey::new("Cat", "Missing"))] {
+            model.select_item(ItemKey::new("Cat", "Item"));
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 panel.show(ui, &model, true);
             });
             output.drop_without_applying_deltas();
             assert!(panel.cached_chart_data.is_some());
 
-            model.selection.item = item_name;
+            if let Some(target) = selection {
+                model.selection.select(target);
+            } else {
+                model.selection.clear();
+            }
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 panel.show(ui, &model, true);
             });
             output.drop_without_applying_deltas();
             assert!(panel.cached_chart_data.is_none());
 
-            model.select_item("Cat".to_owned(), "Item".to_owned());
+            model.select_item(ItemKey::new("Cat", "Item"));
+            let selected = model.selection.current().unwrap();
             let (_, reset_bounds) = CachedItemChartData::refresh(
                 &mut panel.cached_chart_data,
-                "Cat",
-                "Item",
-                model.get_item("Cat", "Item").unwrap(),
+                selected,
+                model.get_item(selected).unwrap(),
                 panel.chart_settings.average_mode,
             );
             assert!(reset_bounds);

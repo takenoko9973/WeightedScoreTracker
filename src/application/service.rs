@@ -1,4 +1,4 @@
-use crate::domain::{TagId, TrackerModel};
+use crate::domain::{ItemKey, ItemKeyRef, TagId, TrackerModel};
 
 use super::input_parser::{parse_f64, parse_i64};
 use super::{AppError, DataStore};
@@ -36,8 +36,8 @@ impl<S: DataStore> TrackerService<S> {
         &self.model
     }
 
-    pub fn select_item(&mut self, category: String, item: String) {
-        self.model.select_item(category, item);
+    pub fn select_item(&mut self, target: ItemKey) {
+        self.model.select_item(target);
     }
 
     // =================================================================
@@ -76,20 +76,20 @@ impl<S: DataStore> TrackerService<S> {
 
     pub fn update_item(
         &mut self,
-        old_loc: (&str, &str),
-        new_loc: (&str, &str),
+        target: ItemKeyRef<'_>,
+        destination: ItemKeyRef<'_>,
         subtitle: String,
         decay_input: &str,
         tag_ids: Vec<TagId>,
     ) -> Result<(), AppError> {
         self.mutate(|model| {
             let decay = parse_f64(decay_input, "有効な数値を入力してください。")?;
-            Ok(model.update_item(old_loc, new_loc, subtitle, decay, tag_ids)?)
+            Ok(model.update_item(target, destination, subtitle, decay, tag_ids)?)
         })
     }
 
-    pub fn delete_item(&mut self, category: &str, item: &str) -> Result<(), AppError> {
-        self.mutate(|model| Ok(model.remove_item(category, item)?))
+    pub fn delete_item(&mut self, target: ItemKeyRef<'_>) -> Result<(), AppError> {
+        self.mutate(|model| Ok(model.remove_item(target)?))
     }
 
     // =================================================================
@@ -98,25 +98,25 @@ impl<S: DataStore> TrackerService<S> {
 
     pub fn add_score_to_selection(&mut self, score_input: &str) -> Result<(), AppError> {
         self.mutate(|model| {
-            let (cat, item) = Self::selected_item_pair(model)?;
+            let target = Self::selected_item(model)?;
             let score = parse_i64(score_input, "スコアには整数値を入力してください。")?;
-            Ok(model.add_score(&cat, &item, score)?)
+            Ok(model.add_score(target.as_key_ref(), score)?)
         })
     }
 
     pub fn delete_score_from_selection(&mut self, index: usize) -> Result<(), AppError> {
         self.mutate(|model| {
-            let (cat, item) = Self::selected_item_pair(model)?;
-            Ok(model.remove_score(&cat, &item, index)?)
+            let target = Self::selected_item(model)?;
+            Ok(model.remove_score(target.as_key_ref(), index)?)
         })
     }
 
-    fn selected_item_pair(model: &TrackerModel) -> Result<(String, String), AppError> {
-        let selection = &model.selection;
-        match (&selection.category, &selection.item) {
-            (Some(category), Some(item)) => Ok((category.clone(), item.clone())),
-            _ => Err(AppError::Domain("項目が選択されていません。".into())),
-        }
+    fn selected_item(model: &TrackerModel) -> Result<ItemKey, AppError> {
+        model
+            .selection
+            .current()
+            .map(ItemKeyRef::into_owned)
+            .ok_or_else(|| AppError::Domain("項目が選択されていません。".into()))
     }
 
     // =================================================================
@@ -222,7 +222,12 @@ mod tests {
         let service = TrackerService::new(store).unwrap();
 
         assert!(service.model().data.categories.contains_key("Cat"));
-        assert!(service.model().get_item("Cat", "Item").is_ok());
+        assert!(
+            service
+                .model()
+                .get_item(ItemKeyRef::new("Cat", "Item"))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -240,7 +245,11 @@ mod tests {
         let service = TrackerService::new(MockStore::new(Some(data))).unwrap();
 
         assert_eq!(
-            service.model().get_item("Cat", "Item").unwrap().tag_ids,
+            service
+                .model()
+                .get_item(ItemKeyRef::new("Cat", "Item"))
+                .unwrap()
+                .tag_ids,
             vec![tag]
         );
     }
@@ -267,11 +276,11 @@ mod tests {
     }
 
     #[test]
-    fn add_score_to_selection_requires_selected_item() {
+    fn add_score_to_selection_requires_selection_before_parsing_input() {
         let store = MockStore::new(Some(seeded_data()));
         let mut service = TrackerService::new(store).unwrap();
 
-        let err = service.add_score_to_selection("10").unwrap_err();
+        let err = service.add_score_to_selection("invalid").unwrap_err();
         assert!(matches!(err, AppError::Domain(_)));
     }
 
@@ -280,14 +289,14 @@ mod tests {
         let store = MockStore::new(Some(seeded_data()));
         let save_calls = Rc::clone(&store.save_calls);
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
 
         service.add_score_to_selection("10").unwrap();
 
         assert_eq!(
             service
                 .model()
-                .get_item("Cat", "Item")
+                .get_item(ItemKeyRef::new("Cat", "Item"))
                 .unwrap()
                 .scores
                 .len(),
@@ -301,12 +310,17 @@ mod tests {
         let store = MockStore::new(Some(seeded_data()));
         let save_calls = Rc::clone(&store.save_calls);
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
 
         service.add_score_to_selection("1,234,567").unwrap();
 
         assert_eq!(
-            service.model().get_item("Cat", "Item").unwrap().scores[0].score,
+            service
+                .model()
+                .get_item(ItemKeyRef::new("Cat", "Item"))
+                .unwrap()
+                .scores[0]
+                .score,
             1_234_567
         );
         assert_eq!(*save_calls.borrow(), 1);
@@ -317,7 +331,7 @@ mod tests {
         let store = MockStore::new(Some(seeded_data()));
         let save_calls = Rc::clone(&store.save_calls);
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
 
         let err = service.add_score_to_selection("1,23").unwrap_err();
 
@@ -325,7 +339,7 @@ mod tests {
         assert!(
             service
                 .model()
-                .get_item("Cat", "Item")
+                .get_item(ItemKeyRef::new("Cat", "Item"))
                 .unwrap()
                 .scores
                 .is_empty()
@@ -349,7 +363,7 @@ mod tests {
             Err(AppError::PersistenceLocked(_))
         ));
 
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
         let previous_selection = service.model().selection.clone();
 
         assert!(matches!(
@@ -383,10 +397,14 @@ mod tests {
         store.fail_on_save = true;
         let save_calls = Rc::clone(&store.save_calls);
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
 
         let previous_selection = service.model().selection.clone();
-        let previous_item_updated_at = service.model().get_item("Cat", "Item").unwrap().updated_at;
+        let previous_item_updated_at = service
+            .model()
+            .get_item(ItemKeyRef::new("Cat", "Item"))
+            .unwrap()
+            .updated_at;
         let previous_category_updated_at = service.model().data.categories["Cat"].updated_at;
 
         let err = service.add_score_to_selection("10").unwrap_err();
@@ -395,14 +413,18 @@ mod tests {
         assert!(
             service
                 .model()
-                .get_item("Cat", "Item")
+                .get_item(ItemKeyRef::new("Cat", "Item"))
                 .unwrap()
                 .scores
                 .is_empty()
         );
         assert_eq!(service.model().selection, previous_selection);
         assert_eq!(
-            service.model().get_item("Cat", "Item").unwrap().updated_at,
+            service
+                .model()
+                .get_item(ItemKeyRef::new("Cat", "Item"))
+                .unwrap()
+                .updated_at,
             previous_item_updated_at
         );
         assert_eq!(
@@ -417,15 +439,22 @@ mod tests {
         let mut store = MockStore::new(Some(seeded_data()));
         store.fail_on_save = true;
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("Cat".to_string(), "Item".to_string());
+        service.select_item(ItemKey::new("Cat", "Item"));
 
         let previous_selection = service.model().selection.clone();
 
-        let err = service.delete_item("Cat", "Item").unwrap_err();
+        let err = service
+            .delete_item(ItemKeyRef::new("Cat", "Item"))
+            .unwrap_err();
 
         assert!(matches!(err, AppError::Persistence(_)));
 
         assert_eq!(service.model().selection, previous_selection);
-        assert!(service.model().get_item("Cat", "Item").is_ok());
+        assert!(
+            service
+                .model()
+                .get_item(ItemKeyRef::new("Cat", "Item"))
+                .is_ok()
+        );
     }
 }

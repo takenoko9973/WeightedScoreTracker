@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use super::{CategoryData, DomainError, ItemData, MAX_DECAY_RATE, MIN_DECAY_RATE};
+use super::{CategoryData, DomainError, ItemData, ItemKeyRef, MAX_DECAY_RATE, MIN_DECAY_RATE};
 
 pub type TagId = u64;
 
@@ -144,11 +144,11 @@ impl AppData {
     // 項目の参照・追加・編集・移動・削除
     // =================================================================
 
-    pub fn get_item(&self, cat_name: &str, item_name: &str) -> Result<&ItemData, DomainError> {
-        self.get_category(cat_name)?
+    pub fn get_item(&self, target: ItemKeyRef<'_>) -> Result<&ItemData, DomainError> {
+        self.get_category(target.category)?
             .items
-            .get(item_name)
-            .ok_or_else(|| Self::item_not_found(item_name))
+            .get(target.item)
+            .ok_or_else(|| Self::item_not_found(target.item))
     }
 
     pub fn add_item(
@@ -166,18 +166,17 @@ impl AppData {
 
     pub fn update_item_metadata(
         &mut self,
-        cat: &str,
-        item: &str,
+        target: ItemKeyRef<'_>,
         subtitle: String,
         tag_ids: Vec<TagId>,
     ) -> Result<(), DomainError> {
         self.validate_tag_ids(&tag_ids)?;
         let tag_ids = unique(tag_ids);
-        let category = self.get_category_mut(cat)?;
+        let category = self.get_category_mut(target.category)?;
         let item_data = category
             .items
-            .get_mut(item)
-            .ok_or_else(|| Self::item_not_found(item))?;
+            .get_mut(target.item)
+            .ok_or_else(|| Self::item_not_found(target.item))?;
         let changed = item_data.subtitle != subtitle || item_data.tag_ids != tag_ids;
         item_data.update_metadata(subtitle, tag_ids);
         if changed {
@@ -186,12 +185,12 @@ impl AppData {
         Ok(())
     }
 
-    pub fn update_decay(&mut self, cat: &str, item: &str, decay: f64) -> Result<(), DomainError> {
-        let category = self.get_category_mut(cat)?;
+    pub fn update_decay(&mut self, target: ItemKeyRef<'_>, decay: f64) -> Result<(), DomainError> {
+        let category = self.get_category_mut(target.category)?;
         let item_data = category
             .items
-            .get_mut(item)
-            .ok_or_else(|| Self::item_not_found(item))?;
+            .get_mut(target.item)
+            .ok_or_else(|| Self::item_not_found(target.item))?;
         let changed = item_data.decay_rate != decay;
         item_data.update_decay_rate(decay)?;
         if changed {
@@ -202,28 +201,32 @@ impl AppData {
 
     pub(super) fn relocate_item(
         &mut self,
-        (old_cat, old_item): (&str, &str),
-        (new_cat, normalized_new_item): (&str, &str),
+        source: ItemKeyRef<'_>,
+        destination: ItemKeyRef<'_>,
     ) -> Result<(), DomainError> {
-        if !self.get_category(old_cat)?.item_exists(old_item) {
-            return Err(Self::item_not_found(old_item));
+        if !self.get_category(source.category)?.item_exists(source.item) {
+            return Err(Self::item_not_found(source.item));
         }
-        self.get_category(new_cat)?
-            .ensure_item_name_available(normalized_new_item)?;
+        self.get_category(destination.category)?
+            .ensure_item_name_available(destination.item)?;
 
-        let item_data = self.get_category_mut(old_cat)?.remove_item(old_item)?;
-        let target = self.get_category_mut(new_cat)?;
-        target
+        let item_data = self
+            .get_category_mut(source.category)?
+            .remove_item(source.item)?;
+        let category = self.get_category_mut(destination.category)?;
+        category
             .items
-            .insert(normalized_new_item.to_owned(), item_data);
-        if old_cat != new_cat {
-            target.touch();
+            .insert(destination.item.to_owned(), item_data);
+        if source.category != destination.category {
+            category.touch();
         }
         Ok(())
     }
 
-    pub fn remove_item(&mut self, cat: &str, item: &str) -> Result<(), DomainError> {
-        self.get_category_mut(cat)?.remove_item(item).map(|_| ())
+    pub fn remove_item(&mut self, target: ItemKeyRef<'_>) -> Result<(), DomainError> {
+        self.get_category_mut(target.category)?
+            .remove_item(target.item)
+            .map(|_| ())
     }
 
     fn item_not_found(item_name: &str) -> DomainError {
@@ -244,23 +247,27 @@ impl AppData {
     // スコアの追加・削除とカテゴリ更新日時
     // =================================================================
 
-    pub fn add_score(&mut self, cat: &str, item: &str, score: i64) -> Result<(), DomainError> {
-        let category = self.get_category_mut(cat)?;
+    pub fn add_score(&mut self, target: ItemKeyRef<'_>, score: i64) -> Result<(), DomainError> {
+        let category = self.get_category_mut(target.category)?;
         category
             .items
-            .get_mut(item)
-            .ok_or_else(|| Self::item_not_found(item))?
+            .get_mut(target.item)
+            .ok_or_else(|| Self::item_not_found(target.item))?
             .add_score(score)?;
         category.touch();
         Ok(())
     }
 
-    pub fn remove_score(&mut self, cat: &str, item: &str, index: usize) -> Result<(), DomainError> {
-        let category = self.get_category_mut(cat)?;
+    pub fn remove_score(
+        &mut self,
+        target: ItemKeyRef<'_>,
+        index: usize,
+    ) -> Result<(), DomainError> {
+        let category = self.get_category_mut(target.category)?;
         category
             .items
-            .get_mut(item)
-            .ok_or_else(|| Self::item_not_found(item))?
+            .get_mut(target.item)
+            .ok_or_else(|| Self::item_not_found(target.item))?
             .remove_score(index)?;
         category.touch();
         Ok(())
@@ -421,7 +428,12 @@ mod tests {
             .tag_ids = vec![tag, 999, tag];
         data.normalize();
 
-        assert_eq!(data.get_item("Cat", "Item").unwrap().tag_ids, vec![tag]);
+        assert_eq!(
+            data.get_item(ItemKeyRef::new("Cat", "Item"))
+                .unwrap()
+                .tag_ids,
+            vec![tag]
+        );
     }
 
     #[test]
@@ -432,11 +444,15 @@ mod tests {
         let second = data.create_tag("Second".to_string(), [0, 0, 255]).unwrap();
         data.add_item("Cat", "Item".to_string(), String::new(), 0.9, vec![])
             .unwrap();
-        data.update_item_metadata("Cat", "Item", "note".to_string(), vec![first, second])
-            .unwrap();
+        data.update_item_metadata(
+            ItemKeyRef::new("Cat", "Item"),
+            "note".to_string(),
+            vec![first, second],
+        )
+        .unwrap();
         data.delete_tag(first).unwrap();
 
-        let item = data.get_item("Cat", "Item").unwrap();
+        let item = data.get_item(ItemKeyRef::new("Cat", "Item")).unwrap();
         assert_eq!(item.subtitle, "note");
         assert_eq!(item.tag_ids, vec![second]);
     }
@@ -482,13 +498,18 @@ mod tests {
             .unwrap();
         data.categories.get_mut("Cat").unwrap().updated_at = timestamp("2020-01-01T00:00:00Z");
 
-        data.update_decay("Cat", "Item", 0.8).unwrap();
+        data.update_decay(ItemKeyRef::new("Cat", "Item"), 0.8)
+            .unwrap();
         let after_change = data.get_category("Cat").unwrap().updated_at;
         assert!(after_change > timestamp("2020-01-01T00:00:00Z"));
 
-        data.update_decay("Cat", "Item", 0.8).unwrap();
+        data.update_decay(ItemKeyRef::new("Cat", "Item"), 0.8)
+            .unwrap();
         assert_eq!(data.get_category("Cat").unwrap().updated_at, after_change);
-        assert!(data.update_decay("Cat", "Missing", 0.5).is_err());
+        assert!(
+            data.update_decay(ItemKeyRef::new("Cat", "Missing"), 0.5)
+                .is_err()
+        );
         assert_eq!(data.get_category("Cat").unwrap().updated_at, after_change);
     }
 }

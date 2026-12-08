@@ -1,14 +1,16 @@
 use super::model::calculate_plot_params;
 use super::{PlotParams, WeightedAverageMode};
-use crate::domain::{ItemData, StatsPoint, WeightedStats, calculate_stats, calculate_stats_series};
+use crate::domain::{
+    ItemData, ItemKey, ItemKeyRef, ScoreEntry, StatsPoint, WeightedStats, calculate_stats,
+    calculate_stats_series,
+};
 
 // =================================================================
 // 項目ごとの加重統計と表示範囲のキャッシュ
 // =================================================================
 
 pub(in crate::ui::central_panel) struct CachedItemChartData {
-    category_name: String,
-    item_name: String,
+    item_key: ItemKey,
     decay_rate_bits: u64,
     scores: Vec<i64>,
     pub(in crate::ui::central_panel) stats: WeightedStats,
@@ -17,12 +19,11 @@ pub(in crate::ui::central_panel) struct CachedItemChartData {
 }
 
 impl CachedItemChartData {
-    fn new(category_name: &str, item_name: &str, item_data: &ItemData) -> Self {
+    fn new(target: ItemKeyRef<'_>, item_data: &ItemData) -> Self {
         let stats = calculate_stats(&item_data.scores, item_data.decay_rate);
         let plot_params = calculate_plot_params(&item_data.scores, &stats.weights);
         Self {
-            category_name: category_name.to_owned(),
-            item_name: item_name.to_owned(),
+            item_key: target.into_owned(),
             decay_rate_bits: item_data.decay_rate.to_bits(),
             scores: item_data.scores.iter().map(|entry| entry.score).collect(),
             stats,
@@ -31,21 +32,24 @@ impl CachedItemChartData {
         }
     }
 
+    // =================================================================
+    // 統計キャッシュの再利用と履歴系列の更新
+    // =================================================================
+
     pub(in crate::ui::central_panel) fn refresh<'a>(
         cache: &'a mut Option<Self>,
-        cat_name: &str,
-        item_name: &str,
+        target: ItemKeyRef<'_>,
         item_data: &ItemData,
         average_mode: WeightedAverageMode,
     ) -> (&'a Self, bool) {
         let reset_bounds = !cache
             .as_ref()
-            .is_some_and(|cached| cached.matches(cat_name, item_name, item_data));
+            .is_some_and(|cached| cached.matches(target, item_data));
         if reset_bounds {
             *cache = None;
         }
 
-        let cached = cache.get_or_insert_with(|| Self::new(cat_name, item_name, item_data));
+        let cached = cache.get_or_insert_with(|| Self::new(target, item_data));
         if average_mode == WeightedAverageMode::History {
             cached.stats_series.get_or_insert_with(|| {
                 calculate_stats_series(&item_data.scores, item_data.decay_rate)
@@ -55,24 +59,33 @@ impl CachedItemChartData {
         (cached, reset_bounds)
     }
 
-    fn matches(&self, category_name: &str, item_name: &str, item_data: &ItemData) -> bool {
+    // =================================================================
+    // 項目と統計計算に使うデータの一致判定
+    // =================================================================
+
+    fn matches(&self, target: ItemKeyRef<'_>, item_data: &ItemData) -> bool {
+        if self.item_key.as_key_ref() != target {
+            return false;
+        }
+
         // 日時・メモ・タグは統計値と表示範囲に影響しないため、比較から外して Y 軸の拡大状態を保つ。
-        self.category_name == category_name
-            && self.item_name == item_name
-            && self.decay_rate_bits == item_data.decay_rate.to_bits()
-            && self.scores.len() == item_data.scores.len()
+        self.decay_rate_bits == item_data.decay_rate.to_bits()
+            && self.matches_scores(&item_data.scores)
+    }
+
+    fn matches_scores(&self, scores: &[ScoreEntry]) -> bool {
+        self.scores.len() == scores.len()
             && self
                 .scores
                 .iter()
                 .copied()
-                .eq(item_data.scores.iter().map(|entry| entry.score))
+                .eq(scores.iter().map(|entry| entry.score))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ScoreEntry;
     use chrono::{Duration, Utc};
 
     fn chart_item() -> ItemData {
@@ -98,39 +111,32 @@ mod tests {
     #[test]
     fn chart_bounds_reset_for_data_changes_and_ignore_metadata() {
         let mut cache = None;
-        let mut reset_bounds = |category: &str, item: &str, data: &ItemData| {
-            CachedItemChartData::refresh(
-                &mut cache,
-                category,
-                item,
-                data,
-                WeightedAverageMode::Current,
-            )
-            .1
+        let mut reset_bounds = |target: ItemKeyRef<'_>, data: &ItemData| {
+            CachedItemChartData::refresh(&mut cache, target, data, WeightedAverageMode::Current).1
         };
         let mut item = chart_item();
 
-        assert!(reset_bounds("Cat", "Item", &item));
-        assert!(!reset_bounds("Cat", "Item", &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
+        assert!(!reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.scores[0].timestamp += Duration::seconds(1);
         item.updated_at += Duration::seconds(1);
-        assert!(!reset_bounds("Cat", "Item", &item));
+        assert!(!reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.subtitle = "memo".to_owned();
-        assert!(!reset_bounds("Cat", "Item", &item));
+        assert!(!reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.tag_ids.push(1);
-        assert!(!reset_bounds("Cat", "Item", &item));
+        assert!(!reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
 
         item.scores[0].score = 30;
-        assert!(reset_bounds("Cat", "Item", &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.scores.swap(0, 1);
-        assert!(reset_bounds("Cat", "Item", &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.scores.pop();
-        assert!(reset_bounds("Cat", "Item", &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
         item.decay_rate = 0.8;
-        assert!(reset_bounds("Cat", "Item", &item));
-        assert!(reset_bounds("Cat", "Renamed", &item));
-        assert!(reset_bounds("Other", "Renamed", &item));
-        assert!(!reset_bounds("Other", "Renamed", &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Item"), &item));
+        assert!(reset_bounds(ItemKeyRef::new("Cat", "Renamed"), &item));
+        assert!(reset_bounds(ItemKeyRef::new("Other", "Renamed"), &item));
+        assert!(!reset_bounds(ItemKeyRef::new("Other", "Renamed"), &item));
     }
 
     #[test]
@@ -139,8 +145,7 @@ mod tests {
         let item = chart_item();
         let (current_data, reset_bounds) = CachedItemChartData::refresh(
             &mut cache,
-            "Cat",
-            "Item",
+            ItemKeyRef::new("Cat", "Item"),
             &item,
             WeightedAverageMode::Current,
         );
@@ -149,8 +154,7 @@ mod tests {
 
         let (history_data, reset_bounds) = CachedItemChartData::refresh(
             &mut cache,
-            "Cat",
-            "Item",
+            ItemKeyRef::new("Cat", "Item"),
             &item,
             WeightedAverageMode::History,
         );

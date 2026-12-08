@@ -1,4 +1,4 @@
-use crate::domain::TagId;
+use crate::domain::{ItemKey, TagId};
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -8,25 +8,16 @@ pub enum Action {
     ShowAddCategoryModal,
     ShowEditCategoryModal(String),
     ShowAddItemModal(String),
-    ShowEditItemModal {
-        category: String,
-        item: String,
-    },
+    ShowEditItemModal(ItemKey),
     ShowDeleteCategoryConfirm(String),
-    ShowDeleteItemConfirm {
-        category: String,
-        item: String,
-    },
+    ShowDeleteItemConfirm(ItemKey),
     ShowDeleteScoreConfirm(usize),
     ShowTagManagerModal,
 
     // =================================================================
     // 項目の選択とデータの変更
     // =================================================================
-    SelectItem {
-        category: String,
-        item: String,
-    },
+    SelectItem(ItemKey),
     AddCategory(String),
     RenameCategory {
         old_name: String,
@@ -41,14 +32,10 @@ pub enum Action {
     },
     AddScore(String),
     ExecuteDeleteCategory(String),
-    ExecuteDeleteItem {
-        category: String,
-        item: String,
-    },
+    ExecuteDeleteItem(ItemKey),
     ExecuteDeleteScore(usize),
     UpdateItem {
-        old_category: String,
-        old_item: String,
+        target: ItemKey,
         new_category: String,
         new_name: String,
         subtitle: String,

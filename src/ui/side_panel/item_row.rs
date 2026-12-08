@@ -1,4 +1,4 @@
-use crate::domain::{ItemData, SelectionState, TagData, TagId};
+use crate::domain::{ItemData, ItemKeyRef, SelectionState, TagData, TagId};
 use crate::ui::action::Action;
 use eframe::egui::{self, Align, Layout, Sense, UiBuilder, UiKind};
 use std::collections::HashMap;
@@ -28,8 +28,8 @@ pub(super) fn draw_single_item(
     tags: &HashMap<TagId, TagData>,
     selection: &SelectionState,
 ) -> Option<Action> {
-    let is_selected = selection.category.as_deref() == Some(cat_name)
-        && selection.item.as_deref() == Some(item_name);
+    let item_key = ItemKeyRef::new(cat_name, item_name);
+    let is_selected = selection.is_selected(item_key);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ITEM_ROW_HEIGHT),
         Sense::click(),
@@ -101,22 +101,17 @@ pub(super) fn draw_single_item(
         let edit = ui.button("✏ 項目を編集...").clicked();
         let delete = ui.button("🗑 項目を削除").clicked();
         ui.separator();
-        if let Some(next_action) = item_menu_action(cat_name, item_name, edit, delete) {
+        if let Some(next_action) = item_menu_action(item_key, edit, delete) {
             ui.close_kind(UiKind::Menu);
             action = Some(next_action);
         }
     });
 
-    if action.is_some() {
-        action
-    } else if response.clicked() {
-        Some(Action::SelectItem {
-            category: cat_name.to_string(),
-            item: item_name.to_string(),
-        })
-    } else {
-        None
-    }
+    action.or_else(|| {
+        response
+            .clicked()
+            .then(|| Action::SelectItem(item_key.into_owned()))
+    })
 }
 
 fn item_tooltip(item_name: &str, item: &ItemData, tags: &HashMap<TagId, TagData>) -> String {
@@ -227,21 +222,14 @@ fn visible_tag_count(tag_count: usize, available_width: f32) -> usize {
 // =================================================================
 
 fn item_menu_action(
-    cat_name: &str,
-    item_name: &str,
+    item_key: ItemKeyRef<'_>,
     edit_clicked: bool,
     delete_clicked: bool,
 ) -> Option<Action> {
     if edit_clicked {
-        Some(Action::ShowEditItemModal {
-            category: cat_name.to_string(),
-            item: item_name.to_string(),
-        })
+        Some(Action::ShowEditItemModal(item_key.into_owned()))
     } else if delete_clicked {
-        Some(Action::ShowDeleteItemConfirm {
-            category: cat_name.to_string(),
-            item: item_name.to_string(),
-        })
+        Some(Action::ShowDeleteItemConfirm(item_key.into_owned()))
     } else {
         None
     }
@@ -333,9 +321,10 @@ mod tests {
 
     #[test]
     fn item_menu_preserves_the_edit_target() {
+        let target = ItemKeyRef::new("Cat", "Item");
         assert!(matches!(
-            item_menu_action("Cat", "Item", true, false),
-            Some(Action::ShowEditItemModal { category: cat, item }) if cat == "Cat" && item == "Item"
+            item_menu_action(target, true, false),
+            Some(Action::ShowEditItemModal(key)) if key.as_key_ref() == target
         ));
     }
 }

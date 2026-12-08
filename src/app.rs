@@ -1,4 +1,5 @@
 use crate::application::TrackerService;
+use crate::domain::{ItemKey, ItemKeyRef};
 use crate::infrastructure::JsonFileStore;
 use crate::ui::action::Action;
 use crate::ui::central_panel::CentralPanel;
@@ -66,17 +67,14 @@ impl WeightedScoreTracker {
             Action::ShowEditCategoryModal(cat_name) => {
                 self.modal_layer.open(EditCategoryModal::new(cat_name));
             }
-            Action::ShowEditItemModal { category, item } => self.open_edit_item(category, item),
+            Action::ShowEditItemModal(target) => self.open_edit_item(target),
             Action::ShowDeleteCategoryConfirm(cat_name) => {
                 self.modal_layer
                     .open(ConfirmationModal::new_delete_category(cat_name));
             }
-            Action::ShowDeleteItemConfirm {
-                category: cat_name,
-                item: item_name,
-            } => {
+            Action::ShowDeleteItemConfirm(target) => {
                 self.modal_layer
-                    .open(ConfirmationModal::new_delete_item(cat_name, item_name));
+                    .open(ConfirmationModal::new_delete_item(target));
             }
             Action::ShowDeleteScoreConfirm(index) => {
                 self.modal_layer
@@ -86,11 +84,13 @@ impl WeightedScoreTracker {
                 self.open_tag_manager();
             }
 
-            Action::SelectItem { category, item } => {
-                let is_actual_change = self.service.model().selection.category.as_deref()
-                    != Some(category.as_str())
-                    || self.service.model().selection.item.as_deref() != Some(item.as_str());
-                self.service.select_item(category, item);
+            Action::SelectItem(target) => {
+                let is_actual_change = !self
+                    .service
+                    .model()
+                    .selection
+                    .is_selected(target.as_key_ref());
+                self.service.select_item(target);
 
                 if is_actual_change {
                     self.central_panel.clear_score_state();
@@ -122,37 +122,41 @@ impl WeightedScoreTracker {
             }
             Action::AddScore(text) => self.add_score(text),
             Action::UpdateItem {
-                old_category,
-                old_item,
+                target,
                 new_category,
                 new_name,
                 subtitle,
                 decay_input,
                 tag_ids,
             } => {
-                let old_loc = (old_category.as_str(), old_item.as_str());
-                let new_loc = (new_category.as_str(), new_name.as_str());
-
-                if let Err(err) =
-                    self.service
-                        .update_item(old_loc, new_loc, subtitle, &decay_input, tag_ids)
-                {
+                let destination = ItemKeyRef::new(&new_category, &new_name);
+                if let Err(err) = self.service.update_item(
+                    target.as_key_ref(),
+                    destination,
+                    subtitle,
+                    &decay_input,
+                    tag_ids,
+                ) {
                     self.state.error_message = Some(err.to_string());
                 }
             }
             Action::ExecuteDeleteCategory(name) => {
-                let previous_selection = self.service.model().selection.clone();
+                let was_selected = self.service.model().selection.is_in_category(&name);
                 if let Err(err) = self.service.delete_category(&name) {
                     self.state.error_message = Some(err.to_string());
-                } else if self.service.model().selection != previous_selection {
+                } else if was_selected {
                     self.central_panel.clear_score_state();
                 }
             }
-            Action::ExecuteDeleteItem { category, item } => {
-                let previous_selection = self.service.model().selection.clone();
-                if let Err(err) = self.service.delete_item(&category, &item) {
+            Action::ExecuteDeleteItem(target) => {
+                let was_selected = self
+                    .service
+                    .model()
+                    .selection
+                    .is_selected(target.as_key_ref());
+                if let Err(err) = self.service.delete_item(target.as_key_ref()) {
                     self.state.error_message = Some(err.to_string());
-                } else if self.service.model().selection != previous_selection {
+                } else if was_selected {
                     self.central_panel.clear_score_state();
                 }
             }
@@ -212,9 +216,9 @@ impl WeightedScoreTracker {
     // 項目編集とタグ管理のモーダル準備
     // =================================================================
 
-    fn open_edit_item(&mut self, category: String, item_name: String) {
+    fn open_edit_item(&mut self, target: ItemKey) {
         let model = self.service.model();
-        let item = match model.get_item(&category, &item_name) {
+        let item = match model.get_item(target.as_key_ref()) {
             Ok(item) => item,
             Err(err) => {
                 self.state.error_message = Some(err.to_string());
@@ -230,8 +234,7 @@ impl WeightedScoreTracker {
             .collect();
         let tags = model.ordered_tags();
         self.modal_layer.open(EditItemModal::new(
-            category,
-            item_name,
+            target,
             item.decay_rate,
             item.subtitle.clone(),
             item.tag_ids.clone(),
@@ -430,12 +433,12 @@ mod tests {
         }
         data.add_item("A", "Other".to_owned(), String::new(), 0.9, vec![])
             .unwrap();
-        data.add_score("A", "Item", 10).unwrap();
+        data.add_score(ItemKeyRef::new("A", "Item"), 10).unwrap();
 
         let store = JsonFileStore::new(&file.0);
         store.save(&data).unwrap();
         let mut service = TrackerService::new(store).unwrap();
-        service.select_item("A".to_owned(), "Item".to_owned());
+        service.select_item(ItemKey::new("A", "Item"));
         let mut central_panel = CentralPanel::new(None);
         central_panel.seed_score_state();
 
@@ -455,27 +458,21 @@ mod tests {
     fn select_item_resets_score_state_on_actual_change_only() {
         let (mut app, _file) = app_with_selected_item();
 
-        app.handle_action(Action::SelectItem {
-            category: "A".to_owned(),
-            item: "Item".to_owned(),
-        });
+        app.handle_action(Action::SelectItem(ItemKey::new("A", "Item")));
         assert_eq!(app.central_panel.score_state(), ("42", Some(0), Some(0)));
 
-        app.handle_action(Action::SelectItem {
-            category: "B".to_owned(),
-            item: "Item".to_owned(),
-        });
-        assert_eq!(app.service.model().selection.category.as_deref(), Some("B"));
+        app.handle_action(Action::SelectItem(ItemKey::new("B", "Item")));
+        assert_eq!(
+            app.service.model().selection.current(),
+            Some(ItemKeyRef::new("B", "Item"))
+        );
         assert_eq!(app.central_panel.score_state(), ("", None, None));
     }
 
     #[test]
     fn deleting_selected_item_or_category_resets_score_state() {
         for action in [
-            Action::ExecuteDeleteItem {
-                category: "A".to_owned(),
-                item: "Item".to_owned(),
-            },
+            Action::ExecuteDeleteItem(ItemKey::new("A", "Item")),
             Action::ExecuteDeleteCategory("A".to_owned()),
         ] {
             let (mut app, _file) = app_with_selected_item();
@@ -483,8 +480,13 @@ mod tests {
             app.handle_action(action);
 
             assert!(app.state.error_message.is_none());
-            assert!(app.service.model().get_item("A", "Item").is_err());
-            assert!(app.service.model().selection.item.is_none());
+            assert!(
+                app.service
+                    .model()
+                    .get_item(ItemKeyRef::new("A", "Item"))
+                    .is_err()
+            );
+            assert!(app.service.model().selection.current().is_none());
             assert_eq!(app.central_panel.score_state(), ("", None, None));
         }
     }
@@ -494,10 +496,7 @@ mod tests {
         let (mut app, _file) = app_with_selected_item();
         let selection = app.service.model().selection.clone();
         for action in [
-            Action::ExecuteDeleteItem {
-                category: "A".to_owned(),
-                item: "Other".to_owned(),
-            },
+            Action::ExecuteDeleteItem(ItemKey::new("A", "Other")),
             Action::ExecuteDeleteCategory("B".to_owned()),
         ] {
             app.handle_action(action);
@@ -521,12 +520,15 @@ mod tests {
         assert!(
             app.service
                 .model()
-                .get_item("A", "Item")
+                .get_item(ItemKeyRef::new("A", "Item"))
                 .unwrap()
                 .scores
                 .is_empty()
         );
-        assert_eq!(app.service.model().selection.item.as_deref(), Some("Item"));
+        assert_eq!(
+            app.service.model().selection.current(),
+            Some(ItemKeyRef::new("A", "Item"))
+        );
         assert_eq!(app.central_panel.score_state(), ("", None, None));
     }
 }

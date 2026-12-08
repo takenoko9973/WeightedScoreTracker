@@ -1,6 +1,6 @@
 use super::item_form::{ItemFormFields, show_tag_chips};
 use super::{Modal, ModalResult};
-use crate::domain::{MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
+use crate::domain::{ItemKey, MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
 use crate::ui::action::Action;
 use crate::ui::ime::ImeFocusExtension;
 use eframe::egui;
@@ -10,8 +10,7 @@ const MODAL_MAX_WIDTH: f32 = 420.0;
 const EDIT_FIELD_WIDTH: f32 = 240.0;
 
 pub struct EditItemModal {
-    target_cat: String,
-    target_item: String,
+    target: ItemKey,
     input_cat: String,
     fields: ItemFormFields,
     available_categories: Vec<String>,
@@ -20,8 +19,7 @@ pub struct EditItemModal {
 
 impl EditItemModal {
     pub fn new(
-        cat_name: String,
-        item_name: String,
+        target: ItemKey,
         current_decay: f64,
         current_subtitle: String,
         current_tag_ids: Vec<TagId>,
@@ -29,15 +27,14 @@ impl EditItemModal {
         tags: Vec<TagData>,
     ) -> Self {
         Self {
-            target_cat: cat_name.clone(),
-            target_item: item_name.clone(),
-            input_cat: cat_name,
+            input_cat: target.category.clone(),
             fields: ItemFormFields {
-                name: item_name,
+                name: target.item.clone(),
                 subtitle: current_subtitle,
                 decay_input: current_decay.to_string(),
                 selected_tag_ids: current_tag_ids,
             },
+            target,
             available_categories: categories,
             available_tags: tags,
         }
@@ -49,8 +46,7 @@ impl EditItemModal {
 
     fn build_update_action(&self) -> Action {
         Action::UpdateItem {
-            old_category: self.target_cat.clone(),
-            old_item: self.target_item.clone(),
+            target: self.target.clone(),
             new_category: self.input_cat.clone(),
             new_name: self.fields.name.clone(),
             subtitle: self.fields.subtitle.clone(),
@@ -160,8 +156,7 @@ mod tests {
     #[test]
     fn current_tags_are_loaded_and_updated_selection_is_submitted() {
         let mut modal = EditItemModal::new(
-            "Cat".to_string(),
-            "Item".to_string(),
+            ItemKey::new("Cat", "Item"),
             0.9,
             String::new(),
             vec![1],

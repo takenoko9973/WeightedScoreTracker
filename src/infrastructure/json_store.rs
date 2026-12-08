@@ -117,7 +117,7 @@ impl DataStore for JsonFileStore {
 mod tests {
     use super::*;
     use crate::application::TrackerService;
-    use crate::domain::{AppData, MAX_DECAY_RATE, MIN_DECAY_RATE};
+    use crate::domain::{AppData, ItemKeyRef, MAX_DECAY_RATE, MIN_DECAY_RATE};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_path(name: &str) -> PathBuf {
@@ -179,7 +179,7 @@ mod tests {
         assert!(loaded.categories.contains_key("test"));
         assert_eq!(loaded.ordered_category_names(), vec!["test"]);
         assert_eq!(loaded.tags.get(&tag_id).unwrap().color, [255, 200, 0]);
-        let item = loaded.get_item("test", "item").unwrap();
+        let item = loaded.get_item(ItemKeyRef::new("test", "item")).unwrap();
         assert_eq!(item.subtitle, "毎週更新");
         assert_eq!(item.tag_ids, vec![tag_id]);
 
@@ -251,8 +251,8 @@ mod tests {
             TrackerService::new(JsonFileStore::new(path)).expect("failed to load seeded test data");
         service
             .update_item(
-                ("test", "item"),
-                ("test", "item"),
+                ItemKeyRef::new("test", "item"),
+                ItemKeyRef::new("test", "item"),
                 "after".to_string(),
                 "0.9",
                 vec![second],
@@ -264,7 +264,7 @@ mod tests {
             .expect("failed to reload updated test data");
         let item = service
             .model()
-            .get_item("test", "item")
+            .get_item(ItemKeyRef::new("test", "item"))
             .expect("expected updated item");
         assert_eq!(item.subtitle, "after");
         assert_eq!(item.tag_ids, vec![second]);
@@ -335,7 +335,11 @@ mod tests {
             ("Valid", 0.9),
         ] {
             assert_eq!(
-                service.model().get_item("Legacy", item).unwrap().decay_rate,
+                service
+                    .model()
+                    .get_item(ItemKeyRef::new("Legacy", item))
+                    .unwrap()
+                    .decay_rate,
                 expected
             );
         }
