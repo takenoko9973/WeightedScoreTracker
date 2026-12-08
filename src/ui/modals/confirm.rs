@@ -59,28 +59,24 @@ impl Modal for ConfirmationModal {
     fn show(&mut self, ctx: &egui::Context) -> ModalResult {
         let mut result = ModalResult::KeepOpen;
 
-        egui::Window::new(&self.title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.label(&self.message);
+        super::modal_window(&self.title).show(ctx, |ui| {
+            ui.label(&self.message);
 
-                ui.add_space(20.0);
+            ui.add_space(20.0);
 
-                ui.horizontal(|ui| {
-                    let delete_button =
-                        ui.button(egui::RichText::new("削除").color(egui::Color32::RED));
-                    let cancel_button = ui.button("キャンセル");
+            ui.horizontal(|ui| {
+                let delete_button =
+                    ui.button(egui::RichText::new("削除").color(egui::Color32::RED));
+                let cancel_button = ui.button("キャンセル");
 
-                    if cancel_button.clicked() {
-                        result = ModalResult::Close;
-                    }
-                    if delete_button.clicked() {
-                        result = ModalResult::Dispatch(self.ok_action.clone());
-                    }
-                });
+                if cancel_button.clicked() {
+                    result = ModalResult::Close;
+                }
+                if delete_button.clicked() {
+                    result = ModalResult::Dispatch(self.ok_action.clone());
+                }
             });
+        });
 
         result
     }

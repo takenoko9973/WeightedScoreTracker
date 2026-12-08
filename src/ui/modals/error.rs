@@ -16,10 +16,7 @@ impl Modal for ErrorModal {
         let mut result = ModalResult::KeepOpen;
         let mut open = true;
 
-        egui::Window::new("エラー")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        super::modal_window("エラー")
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.label(&self.error_msg);

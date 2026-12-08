@@ -4,6 +4,7 @@ pub mod confirm;
 pub mod edit_category;
 pub mod edit_item;
 pub mod error;
+mod item_form;
 pub mod tag_manager;
 
 use crate::domain::{TagData, TagId};
@@ -11,6 +12,10 @@ use crate::ui::action::Action;
 use crate::ui::modals::error::ErrorModal;
 use crate::ui::state::UiState;
 use eframe::egui;
+
+// =================================================================
+// モーダルの起動・描画と操作結果
+// =================================================================
 
 pub struct ModalLayer {
     active_modal: Option<Box<dyn Modal>>,
@@ -81,6 +86,17 @@ pub enum ModalResult {
 
 pub trait Modal {
     fn show(&mut self, ctx: &egui::Context) -> ModalResult;
+}
+
+// =================================================================
+// モーダルウィンドウの配置
+// =================================================================
+
+pub(super) fn modal_window(title: &str) -> egui::Window<'_> {
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
 }
 
 // =================================================================

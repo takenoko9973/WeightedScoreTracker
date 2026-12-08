@@ -1,3 +1,4 @@
+use super::item_form::ItemFormFields;
 use super::{Modal, ModalResult, show_tag_chips, sort_tags};
 use crate::domain::{MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
 use crate::ui::action::Action;
@@ -12,12 +13,9 @@ pub struct EditItemModal {
     target_cat: String,
     target_item: String,
     input_cat: String,
-    input_item: String,
-    input_subtitle: String,
-    input_decay: String,
+    fields: ItemFormFields,
     available_categories: Vec<String>,
     available_tags: Vec<TagData>,
-    selected_tag_ids: Vec<TagId>,
 }
 
 impl EditItemModal {
@@ -35,12 +33,14 @@ impl EditItemModal {
             target_cat: cat_name.clone(),
             target_item: item_name.clone(),
             input_cat: cat_name,
-            input_item: item_name,
-            input_subtitle: current_subtitle,
-            input_decay: current_decay.to_string(),
+            fields: ItemFormFields {
+                name: item_name,
+                subtitle: current_subtitle,
+                decay_input: current_decay.to_string(),
+                selected_tag_ids: current_tag_ids,
+            },
             available_categories: categories,
             available_tags: tags,
-            selected_tag_ids: current_tag_ids,
         }
     }
 
@@ -53,10 +53,10 @@ impl EditItemModal {
             old_category: self.target_cat.clone(),
             old_item: self.target_item.clone(),
             new_category: self.input_cat.clone(),
-            new_name: self.input_item.clone(),
-            subtitle: self.input_subtitle.clone(),
-            decay_input: self.input_decay.clone(),
-            tag_ids: self.selected_tag_ids.clone(),
+            new_name: self.fields.name.clone(),
+            subtitle: self.fields.subtitle.clone(),
+            decay_input: self.fields.decay_input.clone(),
+            tag_ids: self.fields.selected_tag_ids.clone(),
         }
     }
 }
@@ -69,12 +69,9 @@ impl Modal for EditItemModal {
     fn show(&mut self, ctx: &egui::Context) -> ModalResult {
         let mut result = ModalResult::KeepOpen;
 
-        egui::Window::new("項目編集")
-            .collapsible(false)
-            .resizable(false)
+        super::modal_window("項目編集")
             .default_width(MODAL_DEFAULT_WIDTH)
             .max_width(MODAL_MAX_WIDTH)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 egui::Grid::new("edit_item_grid")
                     .num_columns(2)
@@ -95,7 +92,7 @@ impl Modal for EditItemModal {
                         ui.label("項目名:");
                         let response = ui.add_sized(
                             [EDIT_FIELD_WIDTH, ui.spacing().interact_size.y],
-                            egui::TextEdit::singleline(&mut self.input_item),
+                            egui::TextEdit::singleline(&mut self.fields.name),
                         );
                         response.handle_ime_focus(ui);
                         ui.end_row();
@@ -103,7 +100,7 @@ impl Modal for EditItemModal {
                         ui.label("メモ:");
                         ui.add_sized(
                             [EDIT_FIELD_WIDTH, ui.spacing().interact_size.y],
-                            egui::TextEdit::singleline(&mut self.input_subtitle),
+                            egui::TextEdit::singleline(&mut self.fields.subtitle),
                         );
                         ui.end_row();
 
@@ -111,7 +108,7 @@ impl Modal for EditItemModal {
                         ui.vertical(|ui| {
                             ui.add_sized(
                                 [EDIT_FIELD_WIDTH, ui.spacing().interact_size.y],
-                                egui::TextEdit::singleline(&mut self.input_decay),
+                                egui::TextEdit::singleline(&mut self.fields.decay_input),
                             );
                             ui.label(
                                 egui::RichText::new(format!(
@@ -130,7 +127,7 @@ impl Modal for EditItemModal {
                 egui::ScrollArea::vertical()
                     .max_height(120.0)
                     .show(ui, |ui| {
-                        show_tag_chips(ui, &self.available_tags, &mut self.selected_tag_ids);
+                        show_tag_chips(ui, &self.available_tags, &mut self.fields.selected_tag_ids);
                     });
 
                 ui.add_space(15.0);
@@ -174,11 +171,11 @@ mod tests {
             vec![tag(1, "First"), tag(2, "Second")],
         );
 
-        assert_eq!(modal.selected_tag_ids, vec![1]);
-        toggle_tag(&mut modal.selected_tag_ids, 2, true);
-        toggle_tag(&mut modal.selected_tag_ids, 1, false);
+        assert_eq!(modal.fields.selected_tag_ids, vec![1]);
+        toggle_tag(&mut modal.fields.selected_tag_ids, 2, true);
+        toggle_tag(&mut modal.fields.selected_tag_ids, 1, false);
 
-        assert_eq!(modal.selected_tag_ids, vec![2]);
+        assert_eq!(modal.fields.selected_tag_ids, vec![2]);
 
         let action = modal.build_update_action();
         match action {
