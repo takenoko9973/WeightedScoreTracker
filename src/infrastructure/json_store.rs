@@ -1,6 +1,7 @@
 use std::fs;
-use std::io::{BufReader, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::application::{AppError, DataStore};
 use crate::domain::AppData;
@@ -14,31 +15,63 @@ impl JsonFileStore {
         Self { path: path.into() }
     }
 
-    fn temp_path(&self) -> PathBuf {
-        let mut tmp = self.path.clone();
-        let extension = self
-            .path
-            .extension()
-            .map(|ext| format!("{}.tmp", ext.to_string_lossy()))
-            .unwrap_or_else(|| "tmp".to_string());
+    fn create_temp_file(&self) -> Result<(PathBuf, fs::File), AppError> {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
 
-        tmp.set_extension(extension);
-        tmp
+        loop {
+            let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let mut path = self.path.as_os_str().to_os_string();
+            path.push(format!(".{pid}.{seq}.tmp"));
+            let path = PathBuf::from(path);
+
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => return Ok((path, file)),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(AppError::Persistence(format!(
+                        "一時ファイル作成に失敗しました: {err}"
+                    )));
+                }
+            }
+        }
     }
 
-    fn path_exists(path: &Path) -> bool {
-        path.exists()
+    fn write_temp_file(file: fs::File, data: &AppData) -> Result<(), AppError> {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, data)
+            .map_err(|e| AppError::Persistence(format!("JSON保存に失敗しました: {e}")))?;
+        writer
+            .flush()
+            .map_err(|e| AppError::Persistence(format!("一時ファイル書込に失敗しました: {e}")))?;
+
+        let file = writer.into_inner().map_err(|e| {
+            AppError::Persistence(format!("一時ファイル書込に失敗しました: {}", e.error()))
+        })?;
+        let result = file
+            .sync_all()
+            .map_err(|e| AppError::Persistence(format!("一時ファイルの同期に失敗しました: {e}")));
+        // Windows での置換や失敗時の削除に先立ってハンドルを閉じる。
+        drop(file);
+        result
     }
 }
 
 impl DataStore for JsonFileStore {
     fn load(&self) -> Result<Option<AppData>, AppError> {
-        if !Self::path_exists(&self.path) {
-            return Ok(None);
-        }
-
-        let file = fs::File::open(&self.path)
-            .map_err(|e| AppError::Persistence(format!("ファイルを開けません: {}", e)))?;
+        let file = match fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(AppError::Persistence(format!(
+                    "ファイルを開けません: {err}"
+                )));
+            }
+        };
         let reader = BufReader::new(file);
 
         let data = serde_json::from_reader(reader)
@@ -48,28 +81,22 @@ impl DataStore for JsonFileStore {
     }
 
     fn save(&self, data: &AppData) -> Result<(), AppError> {
-        let tmp_path = self.temp_path();
+        let (tmp_path, file) = self.create_temp_file()?;
+        let result = Self::write_temp_file(file, data).and_then(|()| {
+            fs::rename(&tmp_path, &self.path).map_err(|e| {
+                AppError::Persistence(format!(
+                    "ファイルの置換に失敗しました ({} -> {}): {}",
+                    tmp_path.display(),
+                    self.path.display(),
+                    e
+                ))
+            })
+        });
 
-        let file = fs::File::create(&tmp_path)
-            .map_err(|e| AppError::Persistence(format!("一時ファイル作成に失敗しました: {}", e)))?;
-        let mut writer = BufWriter::new(file);
-
-        serde_json::to_writer_pretty(&mut writer, data)
-            .map_err(|e| AppError::Persistence(format!("JSON保存に失敗しました: {}", e)))?;
-        writer
-            .flush()
-            .map_err(|e| AppError::Persistence(format!("一時ファイル書込に失敗しました: {}", e)))?;
-
-        fs::rename(&tmp_path, &self.path).map_err(|e| {
-            AppError::Persistence(format!(
-                "ファイルの置換に失敗しました ({} -> {}): {}",
-                tmp_path.display(),
-                self.path.display(),
-                e
-            ))
-        })?;
-
-        Ok(())
+        if result.is_err() {
+            let _ = fs::remove_file(tmp_path);
+        }
+        result
     }
 }
 
@@ -77,7 +104,7 @@ impl DataStore for JsonFileStore {
 mod tests {
     use super::*;
     use crate::application::TrackerService;
-    use crate::domain::AppData;
+    use crate::domain::{AppData, MAX_DECAY_RATE, MIN_DECAY_RATE};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_path(name: &str) -> PathBuf {
@@ -103,7 +130,6 @@ mod tests {
     impl Drop for TempJsonFile {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.path);
-            let _ = fs::remove_file(self.path.with_extension("json.tmp"));
         }
     }
 
@@ -145,6 +171,40 @@ mod tests {
     }
 
     #[test]
+    fn save_overwrites_existing_file_without_extension() {
+        let path = unique_path("weighted-score-overwrite").with_extension("");
+        let temp_file = TempJsonFile { path };
+        let store = JsonFileStore::new(&temp_file.path);
+        let mut data = AppData::default();
+        data.add_category("First".to_string()).unwrap();
+        store.save(&data).unwrap();
+
+        data.rename_category("First", "Second".to_string()).unwrap();
+        store.save(&data).unwrap();
+
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(loaded.ordered_category_names(), vec!["Second"]);
+    }
+
+    #[test]
+    fn save_removes_temp_file_when_replacement_fails() {
+        let parent = unique_path("weighted-score-replacement-failure");
+        let target = parent.join("scores.json");
+        fs::create_dir(&parent).unwrap();
+        fs::create_dir(&target).unwrap();
+
+        let result = JsonFileStore::new(&target).save(&AppData::default());
+
+        assert!(matches!(
+            result,
+            Err(AppError::Persistence(message)) if message.starts_with("ファイルの置換に失敗しました")
+        ));
+        fs::remove_dir(&target).unwrap();
+        // 置換失敗時に一時ファイルが残っていると空ディレクトリとして削除できない。
+        fs::remove_dir(&parent).unwrap();
+    }
+
+    #[test]
     fn load_returns_none_when_file_does_not_exist() {
         // 保存ファイルが存在しない場合に load が None を返すことを確認する。
         let path = unique_path("weighted-score-missing");
@@ -164,6 +224,49 @@ mod tests {
         assert!(matches!(result, Err(AppError::Persistence(_))));
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn locked_service_preserves_invalid_json_bytes() {
+        let temp_file = TempJsonFile::new("weighted-score-locked");
+        let invalid_json = b"{broken JSON\r\n";
+        fs::write(&temp_file.path, invalid_json).unwrap();
+        assert!(matches!(
+            TrackerService::new(JsonFileStore::new(&temp_file.path)),
+            Err(AppError::Persistence(_))
+        ));
+
+        let mut service = TrackerService::persistence_locked(JsonFileStore::new(&temp_file.path));
+        let result = service.add_category("New".to_string());
+
+        assert!(matches!(result, Err(AppError::PersistenceLocked(_))));
+        assert_eq!(fs::read(&temp_file.path).unwrap(), invalid_json);
+    }
+
+    #[test]
+    fn loading_legacy_data_clamps_out_of_range_decay_rates() {
+        let temp_file = TempJsonFile::new("weighted-score-legacy-decay");
+        let json = r#"{"categories":{"Legacy":{"items":{
+            "Zero":{"scores":[],"decay_rate":0.0},
+            "Negative":{"scores":[],"decay_rate":-0.5},
+            "High":{"scores":[],"decay_rate":1.01},
+            "Valid":{"scores":[],"decay_rate":0.9}
+        }}}}"#;
+        fs::write(&temp_file.path, json).unwrap();
+
+        let service = TrackerService::new(JsonFileStore::new(&temp_file.path)).unwrap();
+
+        for (item, expected) in [
+            ("Zero", MIN_DECAY_RATE),
+            ("Negative", MIN_DECAY_RATE),
+            ("High", MAX_DECAY_RATE),
+            ("Valid", 0.9),
+        ] {
+            assert_eq!(
+                service.model().get_item("Legacy", item).unwrap().decay_rate,
+                expected
+            );
+        }
     }
 
     #[test]

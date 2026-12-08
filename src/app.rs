@@ -34,8 +34,10 @@ impl WeightedScoreTracker {
         let service = match TrackerService::new(JsonFileStore::new(DATA_FILENAME)) {
             Ok(service) => service,
             Err(err) => {
-                state.error_message = Some(err.to_string());
-                TrackerService::empty(JsonFileStore::new(DATA_FILENAME))
+                state.error_message = Some(format!(
+                    "{err}\n既存ファイルを保護するため、変更と保存をロックしています。"
+                ));
+                TrackerService::persistence_locked(JsonFileStore::new(DATA_FILENAME))
             }
         };
 

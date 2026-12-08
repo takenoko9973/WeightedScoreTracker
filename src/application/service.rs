@@ -6,6 +6,7 @@ use super::{AppError, DataStore};
 pub struct TrackerService<S: DataStore> {
     model: TrackerModel,
     store: S,
+    persistence_locked: bool,
 }
 
 impl<S: DataStore> TrackerService<S> {
@@ -14,14 +15,20 @@ impl<S: DataStore> TrackerService<S> {
         Ok(Self {
             model: TrackerModel::new(data),
             store,
+            persistence_locked: false,
         })
     }
 
-    pub fn empty(store: S) -> Self {
+    pub fn persistence_locked(store: S) -> Self {
         Self {
             model: TrackerModel::new(Default::default()),
             store,
+            persistence_locked: true,
         }
+    }
+
+    pub fn is_persistence_locked(&self) -> bool {
+        self.persistence_locked
     }
 
     pub fn model(&self) -> &TrackerModel {
@@ -48,17 +55,18 @@ impl<S: DataStore> TrackerService<S> {
         decay_input: &str,
         tag_ids: Vec<TagId>,
     ) -> Result<(), AppError> {
-        let decay_rate = parse_f64(decay_input, "有効な数値を入力してください。")?;
-        self.mutate(|model| Ok(model.add_item(category, item_name, subtitle, decay_rate, tag_ids)?))
+        self.mutate(|model| {
+            let decay_rate = parse_f64(decay_input, "有効な数値を入力してください。")?;
+            Ok(model.add_item(category, item_name, subtitle, decay_rate, tag_ids)?)
+        })
     }
 
     pub fn add_score_to_selection(&mut self, score_input: &str) -> Result<(), AppError> {
-        let (cat, item) = self
-            .selected_item_pair()
-            .ok_or_else(|| AppError::Domain("項目が選択されていません。".into()))?;
-
-        let score = parse_i64(score_input, "スコアには整数値を入力してください。")?;
-        self.mutate(|model| Ok(model.add_score(&cat, &item, score)?))
+        self.mutate(|model| {
+            let (cat, item) = Self::selected_item_pair(model)?;
+            let score = parse_i64(score_input, "スコアには整数値を入力してください。")?;
+            Ok(model.add_score(&cat, &item, score)?)
+        })
     }
 
     pub fn update_item(
@@ -69,8 +77,10 @@ impl<S: DataStore> TrackerService<S> {
         decay_input: &str,
         tag_ids: Vec<TagId>,
     ) -> Result<(), AppError> {
-        let decay = parse_f64(decay_input, "有効な数値を入力してください。")?;
-        self.mutate(|model| Ok(model.update_item(old_loc, new_loc, subtitle, decay, tag_ids)?))
+        self.mutate(|model| {
+            let decay = parse_f64(decay_input, "有効な数値を入力してください。")?;
+            Ok(model.update_item(old_loc, new_loc, subtitle, decay, tag_ids)?)
+        })
     }
 
     pub fn delete_category(&mut self, category_name: &str) -> Result<(), AppError> {
@@ -82,11 +92,10 @@ impl<S: DataStore> TrackerService<S> {
     }
 
     pub fn delete_score_from_selection(&mut self, index: usize) -> Result<(), AppError> {
-        let (cat, item) = self
-            .selected_item_pair()
-            .ok_or_else(|| AppError::Domain("項目が選択されていません。".into()))?;
-
-        self.mutate(|model| Ok(model.remove_score(&cat, &item, index)?))
+        self.mutate(|model| {
+            let (cat, item) = Self::selected_item_pair(model)?;
+            Ok(model.remove_score(&cat, &item, index)?)
+        })
     }
 
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, AppError> {
@@ -101,16 +110,24 @@ impl<S: DataStore> TrackerService<S> {
         self.mutate(|model| Ok(model.delete_tag(id)?))
     }
 
-    fn selected_item_pair(&self) -> Option<(String, String)> {
-        let category = self.model.selection.category.clone()?;
-        let item = self.model.selection.item.clone()?;
-        Some((category, item))
+    fn selected_item_pair(model: &TrackerModel) -> Result<(String, String), AppError> {
+        let selection = &model.selection;
+        match (&selection.category, &selection.item) {
+            (Some(category), Some(item)) => Ok((category.clone(), item.clone())),
+            _ => Err(AppError::Domain("項目が選択されていません。".into())),
+        }
     }
 
     fn mutate<T>(
         &mut self,
         change: impl FnOnce(&mut TrackerModel) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
+        if self.is_persistence_locked() {
+            return Err(AppError::PersistenceLocked(
+                "既存ファイルを保護するため、変更と保存をロックしています。".into(),
+            ));
+        }
+
         let mut candidate = self.model.clone();
         let result = change(&mut candidate)?;
         self.store.save(&candidate.data)?;
@@ -177,6 +194,35 @@ mod tests {
 
         assert!(service.model().data.categories.contains_key("Cat"));
         assert!(service.model().get_item("Cat", "Item").is_ok());
+    }
+
+    #[test]
+    fn persistence_lock_rejects_changes_and_preserves_model_and_selection() {
+        let mut store = MockStore::new(None);
+        store.fail_on_load = true;
+        let save_calls = Rc::clone(&store.save_calls);
+        let mut service = TrackerService::persistence_locked(store);
+        assert!(service.is_persistence_locked());
+        assert!(matches!(
+            service.delete_score_from_selection(0),
+            Err(AppError::PersistenceLocked(_))
+        ));
+
+        service.select_item("Cat".to_string(), "Item".to_string());
+        let previous_selection = service.model().selection.clone();
+
+        assert!(matches!(
+            service.add_category("Cat".to_string()),
+            Err(AppError::PersistenceLocked(_))
+        ));
+        assert!(matches!(
+            service.add_item("Cat", "Item".to_string(), String::new(), "invalid", vec![]),
+            Err(AppError::PersistenceLocked(_))
+        ));
+        assert!(service.model().data.categories.is_empty());
+        assert!(service.model().data.tags.is_empty());
+        assert_eq!(service.model().selection, previous_selection);
+        assert_eq!(*save_calls.borrow(), 0);
     }
 
     #[test]
