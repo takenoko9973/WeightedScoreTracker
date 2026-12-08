@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
+use super::item::validate_decay_rate_range;
 use super::{DomainError, ItemData};
 
 #[derive(Serialize, Clone, Debug)]
@@ -78,7 +79,7 @@ impl CategoryData {
         self.updated_at = Utc::now();
     }
 
-    fn ensure_item_name_available(&self, item_name: &str) -> Result<(), DomainError> {
+    pub(super) fn ensure_item_name_available(&self, item_name: &str) -> Result<(), DomainError> {
         if self.items.contains_key(item_name) {
             return Err(DomainError::AlreadyExists(format!(
                 "項目「{}」は既に存在します。",
@@ -99,12 +100,13 @@ impl CategoryData {
         decay_rate: f64,
         tag_ids: Vec<super::TagId>,
     ) -> Result<(), DomainError> {
-        let name = name.trim().to_string();
-        self.ensure_item_name_available(&name)?;
+        let name = normalize_item_name(&name)?;
+        validate_decay_rate_range(decay_rate)?;
+        self.ensure_item_name_available(name)?;
 
         let now = Utc::now();
         self.items.insert(
-            name,
+            name.to_owned(),
             ItemData {
                 scores: Vec::new(),
                 decay_rate,
@@ -117,27 +119,6 @@ impl CategoryData {
         Ok(())
     }
 
-    pub fn rename_item(&mut self, old_name: &str, new_name: String) -> Result<(), DomainError> {
-        let new_name = new_name.trim().to_string();
-        if old_name == new_name {
-            return Ok(());
-        }
-        if new_name.is_empty() {
-            return Err(DomainError::Validation(
-                "項目名を入力してください。".to_string(),
-            ));
-        }
-        self.ensure_item_name_available(&new_name)?;
-
-        let item = self
-            .items
-            .remove(old_name)
-            .ok_or_else(|| DomainError::NotFound("変更元の項目が見つかりません。".to_string()))?;
-        self.items.insert(new_name, item);
-        self.touch();
-        Ok(())
-    }
-
     pub fn remove_item(&mut self, item_name: &str) -> Result<ItemData, DomainError> {
         let item = self
             .items
@@ -146,6 +127,16 @@ impl CategoryData {
         self.touch();
         Ok(item)
     }
+}
+
+pub(super) fn normalize_item_name(name: &str) -> Result<&str, DomainError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(DomainError::Validation(
+            "項目名を入力してください。".to_string(),
+        ));
+    }
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -167,19 +158,28 @@ mod tests {
     }
 
     #[test]
-    fn rename_item_keeps_item_timestamp_but_updates_category_timestamp() {
+    fn add_item_rejects_invalid_decay_rates() {
         let mut category = CategoryData::new();
-        category
-            .add_item("Old".to_string(), String::new(), 0.9, Vec::new())
-            .unwrap();
-        let item_updated_at = category.items["Old"].updated_at;
-        category.updated_at = Utc::now() - chrono::Duration::seconds(1);
-        let category_updated_at = category.updated_at;
+        for rate in [0.0, 1.01, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(
+                matches!(
+                    category.add_item("Item".to_string(), String::new(), rate, Vec::new()),
+                    Err(DomainError::Validation(_))
+                ),
+                "rate: {rate}"
+            );
+        }
+        assert!(category.items.is_empty());
+    }
 
-        category.rename_item("Old", "New".to_string()).unwrap();
-
-        assert_eq!(category.items["New"].updated_at, item_updated_at);
-        assert!(category.updated_at > category_updated_at);
+    #[test]
+    fn add_item_rejects_whitespace_only_name() {
+        let mut category = CategoryData::new();
+        assert!(matches!(
+            category.add_item(" \t　".to_string(), String::new(), 0.9, Vec::new()),
+            Err(DomainError::Validation(_))
+        ));
+        assert!(category.items.is_empty());
     }
 
     #[test]

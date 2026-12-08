@@ -1,5 +1,6 @@
 use crate::domain::error::DomainError;
 
+use super::category::normalize_item_name;
 use super::{AppData, ItemData, SelectionState, TagData, TagId};
 
 /// アプリケーションのドメインロジックと状態を一元管理するモデル
@@ -88,13 +89,16 @@ impl TrackerModel {
     ) -> Result<(), DomainError> {
         let (old_cat, old_item) = old_loc;
         let (new_cat, new_item) = new_loc;
+        let normalized_new_item = normalize_item_name(new_item)?;
+        let destination = (new_cat, normalized_new_item);
 
         let mut temp_data = self.data.clone();
 
-        temp_data.move_item(old_cat, new_cat, old_item)?;
-        temp_data.rename_item(new_cat, old_item, new_item.to_string())?;
-        temp_data.update_decay(new_cat, new_item, decay)?;
-        temp_data.update_item_metadata(new_cat, new_item, subtitle, tag_ids)?;
+        if old_loc != destination {
+            temp_data.relocate_item(old_loc, destination)?;
+        }
+        temp_data.update_decay(new_cat, normalized_new_item, decay)?;
+        temp_data.update_item_metadata(new_cat, normalized_new_item, subtitle, tag_ids)?;
 
         // エラーが発生しなければ、上書き
         self.data = temp_data;
@@ -103,7 +107,7 @@ impl TrackerModel {
         if self.selection.category.as_deref() == Some(old_cat)
             && self.selection.item.as_deref() == Some(old_item)
         {
-            self.select_item(new_cat.to_string(), new_item.to_string());
+            self.select_item(new_cat.to_string(), normalized_new_item.to_string());
         }
 
         Ok(())
@@ -212,10 +216,21 @@ mod tests {
     }
 
     #[test]
-    fn update_item_moves_renames_and_updates_selection() {
+    fn update_item_moves_and_renames_when_old_name_exists_in_destination() {
         // 項目更新で移動・名称変更・減衰率更新が行われ、選択状態も更新されることを確認する。
         let mut model = seed_model();
         model.select_item("A".to_string(), "item1".to_string());
+
+        model
+            .add_item(
+                "B",
+                "item1".to_string(),
+                "existing".to_string(),
+                0.9,
+                vec![],
+            )
+            .unwrap();
+        model.add_score("A", "item1", 42).unwrap();
 
         model
             .update_item(
@@ -231,8 +246,65 @@ mod tests {
         let moved = model.get_item("B", "item2").unwrap();
         assert_eq!(moved.decay_rate, 0.6);
         assert_eq!(moved.subtitle, "subtitle");
+        assert_eq!(moved.scores[0].score, 42);
+        assert_eq!(model.get_item("B", "item1").unwrap().subtitle, "existing");
         assert_eq!(model.selection.category.as_deref(), Some("B"));
         assert_eq!(model.selection.item.as_deref(), Some("item2"));
+    }
+
+    #[test]
+    fn update_item_trims_renamed_item_and_keeps_selection_in_sync() {
+        let mut model = seed_model();
+        model
+            .add_item("A", "Before".to_string(), String::new(), 0.9, vec![])
+            .unwrap();
+        model.select_item("A".to_string(), "Before".to_string());
+        let item_updated_at = model.get_item("A", "Before").unwrap().updated_at;
+        let category_updated_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+        model.data.categories.get_mut("A").unwrap().updated_at = category_updated_at;
+
+        model
+            .update_item(
+                ("A", "Before"),
+                ("A", " After "),
+                String::new(),
+                0.9,
+                vec![],
+            )
+            .unwrap();
+
+        assert!(model.get_item("A", "Before").is_err());
+        assert!(model.get_item("A", " After ").is_err());
+        assert_eq!(
+            model.get_item("A", "After").unwrap().updated_at,
+            item_updated_at
+        );
+        assert!(model.data.categories["A"].updated_at > category_updated_at);
+        assert_eq!(model.selection.category.as_deref(), Some("A"));
+        assert_eq!(model.selection.item.as_deref(), Some("After"));
+    }
+
+    #[test]
+    fn update_item_rejects_a_duplicate_final_name() {
+        let mut model = seed_model();
+        model
+            .add_item("B", "Taken".to_string(), String::new(), 0.9, vec![])
+            .unwrap();
+        model.select_item("A".to_string(), "item1".to_string());
+        let previous_selection = model.selection.clone();
+
+        let result = model.update_item(
+            ("A", "item1"),
+            ("B", " Taken "),
+            "updated".to_string(),
+            0.5,
+            vec![],
+        );
+
+        assert!(matches!(result, Err(DomainError::AlreadyExists(_))));
+        assert!(model.get_item("A", "item1").is_ok());
+        assert!(model.get_item("B", "Taken").unwrap().subtitle.is_empty());
+        assert_eq!(model.selection, previous_selection);
     }
 
     #[test]

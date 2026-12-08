@@ -9,7 +9,7 @@ pub const DEFAULT_DECAY_RATE: f64 = 0.90;
 
 // バリデーションヘルパー関数
 pub fn validate_decay_rate_range(rate: f64) -> Result<(), DomainError> {
-    if (MIN_DECAY_RATE..=MAX_DECAY_RATE).contains(&rate) {
+    if rate.is_finite() && (MIN_DECAY_RATE..=MAX_DECAY_RATE).contains(&rate) {
         Ok(())
     } else {
         Err(DomainError::Validation(format!(

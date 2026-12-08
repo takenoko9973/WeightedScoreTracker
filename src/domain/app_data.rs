@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use super::{CategoryData, DomainError, ItemData};
+use super::{CategoryData, DomainError, ItemData, MAX_DECAY_RATE, MIN_DECAY_RATE};
 
 pub type TagId = u64;
 
@@ -91,19 +91,25 @@ impl AppData {
             .ok_or_else(|| Self::item_not_found(item_name))
     }
 
-    /// 読み込み後に旧データのカテゴリ日時とタグ参照を補正する。
+    /// 読み込み後に旧データのカテゴリ日時、減衰率、タグ参照を補正する。
     pub fn normalize(&mut self) {
         let valid_tag_ids: HashSet<_> = self.tags.keys().copied().collect();
         for category in self.categories.values_mut() {
             category.normalize_timestamps();
             for item in category.items.values_mut() {
+                if item.decay_rate.is_finite() {
+                    item.decay_rate = item.decay_rate.clamp(MIN_DECAY_RATE, MAX_DECAY_RATE);
+                }
                 item.tag_ids.retain(|id| valid_tag_ids.contains(id));
                 deduplicate(&mut item.tag_ids);
             }
         }
 
         let max_known_id = self.tags.keys().copied().max().unwrap_or_default();
-        self.next_tag_id = self.next_tag_id.max(max_known_id.saturating_add(1)).max(1);
+        self.next_tag_id = self.next_tag_id.max(1);
+        if let Some(next_known_id) = max_known_id.checked_add(1) {
+            self.next_tag_id = self.next_tag_id.max(next_known_id);
+        }
     }
 
     pub fn ordered_category_names(&self) -> Vec<&str> {
@@ -173,15 +179,6 @@ impl AppData {
         self.get_category_mut(cat)?.remove_item(item).map(|_| ())
     }
 
-    pub fn rename_item(
-        &mut self,
-        cat: &str,
-        old_name: &str,
-        new_name: String,
-    ) -> Result<(), DomainError> {
-        self.get_category_mut(cat)?.rename_item(old_name, new_name)
-    }
-
     pub fn update_item_metadata(
         &mut self,
         cat: &str,
@@ -218,29 +215,25 @@ impl AppData {
         Ok(())
     }
 
-    pub fn move_item(
+    pub(super) fn relocate_item(
         &mut self,
-        old_cat: &str,
-        new_cat: &str,
-        item: &str,
+        (old_cat, old_item): (&str, &str),
+        (new_cat, normalized_new_item): (&str, &str),
     ) -> Result<(), DomainError> {
-        if old_cat == new_cat {
-            return Ok(());
+        if !self.get_category(old_cat)?.item_exists(old_item) {
+            return Err(Self::item_not_found(old_item));
         }
-        if !self.get_category(old_cat)?.item_exists(item) {
-            return Err(Self::item_not_found(item));
-        }
-        if self.get_category(new_cat)?.item_exists(item) {
-            return Err(DomainError::AlreadyExists(format!(
-                "移動先に同名の項目が存在します: {}",
-                item
-            )));
-        }
+        self.get_category(new_cat)?
+            .ensure_item_name_available(normalized_new_item)?;
 
-        let item_data = self.get_category_mut(old_cat)?.remove_item(item)?;
+        let item_data = self.get_category_mut(old_cat)?.remove_item(old_item)?;
         let target = self.get_category_mut(new_cat)?;
-        target.items.insert(item.to_string(), item_data);
-        target.touch();
+        target
+            .items
+            .insert(normalized_new_item.to_owned(), item_data);
+        if old_cat != new_cat {
+            target.touch();
+        }
         Ok(())
     }
 
@@ -269,7 +262,7 @@ impl AppData {
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {
         let name = normalize_tag_name(name)?;
         self.ensure_tag_name_available(&name, None)?;
-        let id = self.next_available_tag_id();
+        let id = self.next_available_tag_id()?;
         self.tags.insert(id, TagData { id, name, color });
         Ok(id)
     }
@@ -319,13 +312,15 @@ impl AppData {
         }
     }
 
-    fn next_available_tag_id(&mut self) -> TagId {
-        while self.tags.contains_key(&self.next_tag_id) {
-            self.next_tag_id = self.next_tag_id.saturating_add(1).max(1);
-        }
-        let id = self.next_tag_id;
-        self.next_tag_id = self.next_tag_id.saturating_add(1).max(1);
-        id
+    fn next_available_tag_id(&mut self) -> Result<TagId, DomainError> {
+        let id = (self.next_tag_id..=TagId::MAX)
+            .chain(1..self.next_tag_id)
+            .find(|id| !self.tags.contains_key(id))
+            .ok_or_else(|| {
+                DomainError::Validation("利用できるタグ ID がありません。".to_string())
+            })?;
+        self.next_tag_id = id.checked_add(1).unwrap_or(1);
+        Ok(id)
     }
 }
 
@@ -425,6 +420,25 @@ mod tests {
             data.create_tag("  ".to_string(), [1, 1, 1]),
             Err(DomainError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn create_tag_finds_free_ids_when_maximum_id_is_in_use() {
+        let mut data = AppData::default();
+        let first = data.create_tag("First".to_string(), [1, 2, 3]).unwrap();
+        data.next_tag_id = TagId::MAX;
+        let last = data.create_tag("Last".to_string(), [4, 5, 6]).unwrap();
+        // 旧版では最大 ID を割り当てたあとも次の ID に最大値が保存される。
+        data.next_tag_id = TagId::MAX;
+        data.normalize();
+
+        let wrapped = data.create_tag("Wrapped".to_string(), [7, 8, 9]).unwrap();
+
+        assert_eq!(last, TagId::MAX);
+        assert_eq!(wrapped, first + 1);
+        assert_eq!(data.tags[&first].name, "First");
+        assert_eq!(data.tags[&last].name, "Last");
+        assert_eq!(data.tags[&wrapped].name, "Wrapped");
     }
 
     #[test]
