@@ -1,7 +1,5 @@
 use super::{ChartSettings, WeightedAverageMode};
-use crate::domain::{
-    ScoreEntry, StatsPoint, WeightedStats, calculate_stats, calculate_stats_series,
-};
+use crate::domain::{ScoreEntry, StatsPoint, WeightedStats};
 use eframe::egui;
 use egui_plot::{Bar, PlotBounds, PlotTransform};
 use std::iter::zip;
@@ -13,51 +11,45 @@ pub(super) struct ChartModel {
     pub(super) bars: Vec<Bar>,
     pub(super) boundaries: Vec<f64>,
     pub(super) mean_points: Vec<[f64; 2]>,
-    pub(super) band_polygons: Vec<Vec<[f64; 2]>>,
-    pub(super) y_range: PlotParams,
+    pub(super) band_points: Option<BandPoints>,
 }
 
 impl ChartModel {
     pub(super) fn new(
         scores: &[ScoreEntry],
-        decay_rate: f64,
+        stats: &WeightedStats,
+        history_stats: &[StatsPoint],
         settings: ChartSettings,
         selected_index: Option<usize>,
     ) -> Self {
-        let WeightedStats {
-            mean, std, weights, ..
-        } = calculate_stats(scores, decay_rate);
-        let current_stats = StatsPoint { mean, std };
-        let history_stats = if settings.average_mode == WeightedAverageMode::History {
-            calculate_stats_series(scores, decay_rate)
-        } else {
-            Vec::new()
+        let weights = &stats.weights;
+        let current_stats = StatsPoint {
+            mean: stats.mean,
+            std: stats.std,
         };
-        let params = calculate_plot_params(scores, &weights);
 
         // バーとクリック判定境界の作成
-        let (bars, boundaries, centers) = create_bars(scores, &weights, selected_index);
+        let (bars, boundaries, centers) = create_bars(scores, weights, selected_index);
         let mean_points = mean_line_points(
             settings.average_mode,
             &centers,
-            &weights,
+            weights,
             current_stats,
-            &history_stats,
+            history_stats,
         );
-        let band_polygons = standard_deviation_band_polygons(
+        let band_points = standard_deviation_band_points(
             settings.average_mode,
             &centers,
-            &weights,
+            weights,
             current_stats,
-            &history_stats,
+            history_stats,
             settings.show_std_band,
         );
         Self {
             bars,
             boundaries,
             mean_points,
-            band_polygons,
-            y_range: params,
+            band_points,
         }
     }
 }
@@ -146,111 +138,97 @@ fn mean_line_points(
     }
 }
 
-fn standard_deviation_band_polygons(
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(super) struct BandPoints {
+    pub(super) xs: Vec<f64>,
+    pub(super) lower: Vec<f64>,
+    pub(super) upper: Vec<f64>,
+}
+
+impl BandPoints {
+    fn new(points: impl ExactSizeIterator<Item = (f64, StatsPoint)>) -> Self {
+        let mut xs = Vec::with_capacity(points.len());
+        let mut lower = Vec::with_capacity(points.len());
+        let mut upper = Vec::with_capacity(points.len());
+        for (x, stats) in points {
+            xs.push(x);
+            lower.push(stats.mean - stats.std);
+            upper.push(stats.mean + stats.std);
+        }
+        Self { xs, lower, upper }
+    }
+}
+
+fn standard_deviation_band_points(
     mode: WeightedAverageMode,
     centers: &[f64],
     widths: &[f64],
     current_stats: StatsPoint,
     history_stats: &[StatsPoint],
     show_band: bool,
-) -> Vec<Vec<[f64; 2]>> {
-    if !show_band {
-        return Vec::new();
+) -> Option<BandPoints> {
+    if !show_band || widths.is_empty() {
+        return None;
     }
 
     match mode {
-        WeightedAverageMode::Hidden => Vec::new(),
-        WeightedAverageMode::Current => current_band_polygons(widths, current_stats),
-        WeightedAverageMode::History => history_band_polygons(centers, widths, history_stats),
-    }
-}
-
-fn current_band_polygons(widths: &[f64], stats: StatsPoint) -> Vec<Vec<[f64; 2]>> {
-    if widths.is_empty() {
-        return Vec::new();
-    }
-
-    let total_width = widths.iter().sum();
-    let polygon = band_between_points(0.0, stats, total_width, stats);
-
-    vec![polygon]
-}
-
-fn history_band_polygons(
-    centers: &[f64],
-    widths: &[f64],
-    stats_series: &[StatsPoint],
-) -> Vec<Vec<[f64; 2]>> {
-    let points = centers
-        .iter()
-        .copied()
-        .zip(stats_series.iter().copied())
-        .collect::<Vec<_>>();
-
-    match points.as_slice() {
-        [] => Vec::new(),
-        [(center, stats)] => {
-            vec![band_around_point(
-                *center,
-                widths.first().copied().unwrap_or(0.0),
-                *stats,
-            )]
+        WeightedAverageMode::Hidden => None,
+        WeightedAverageMode::Current => {
+            let total_width = widths.iter().sum();
+            Some(BandPoints::new(
+                [(0.0, current_stats), (total_width, current_stats)].into_iter(),
+            ))
         }
-        _ => points
-            .windows(2)
-            .map(|pair| {
-                let (left_center, left_stats) = pair[0];
-                let (right_center, right_stats) = pair[1];
-                band_between_points(left_center, left_stats, right_center, right_stats)
-            })
-            .collect(),
+        WeightedAverageMode::History => {
+            let points = centers.iter().copied().zip(history_stats.iter().copied());
+            match points.len() {
+                0 => None,
+                1 => {
+                    let center = centers[0];
+                    let half_width = widths[0] / 2.0;
+                    let stats = history_stats[0];
+                    Some(BandPoints::new(
+                        [(center - half_width, stats), (center + half_width, stats)].into_iter(),
+                    ))
+                }
+                _ => Some(BandPoints::new(points)),
+            }
+        }
     }
-}
-
-fn band_around_point(center: f64, width: f64, stats: StatsPoint) -> Vec<[f64; 2]> {
-    let half_width = width / 2.0;
-    band_between_points(center - half_width, stats, center + half_width, stats)
-}
-
-fn band_between_points(
-    left_x: f64,
-    left_stats: StatsPoint,
-    right_x: f64,
-    right_stats: StatsPoint,
-) -> Vec<[f64; 2]> {
-    vec![
-        [left_x, left_stats.mean - left_stats.std],
-        [right_x, right_stats.mean - right_stats.std],
-        [right_x, right_stats.mean + right_stats.std],
-        [left_x, left_stats.mean + left_stats.std],
-    ]
 }
 
 // =================================================================
 // Y 軸の表示範囲
 // =================================================================
 
-pub(super) struct PlotParams {
+pub(in crate::ui::central_panel) struct PlotParams {
     pub(super) max_y: f64,
     pub(super) min_y: f64,
 }
 
-fn filtered_scores(scores: &[ScoreEntry], weights: &[f64], threshold: f64) -> Option<Vec<i64>> {
-    let v: Vec<_> = zip(scores.iter(), weights.iter())
-        .filter_map(|(entry, &w)| (w >= threshold).then_some(entry.score))
-        .collect();
-
-    (!v.is_empty()).then_some(v) // フィルターによって要素がない場合は、すべて返す
-}
-
 /// 重みに基づいて、グラフの適切な表示範囲を計算する
-fn calculate_plot_params(scores: &[ScoreEntry], weights: &[f64]) -> PlotParams {
-    // 重みが一定以上のスコアだけを抽出（なければ全データ）
-    let relevant_scores = filtered_scores(scores, weights, PLOT_WEIGHT_THRESHOLD)
-        .unwrap_or_else(|| scores.iter().map(|s| s.score).collect());
+pub(in crate::ui::central_panel) fn calculate_plot_params(
+    scores: &[ScoreEntry],
+    weights: &[f64],
+) -> PlotParams {
+    let first_score = scores.first().map_or(0, |entry| entry.score);
+    let (mut min_all, mut max_all) = (first_score, first_score);
+    let mut weighted_bounds: Option<(i64, i64)> = None;
 
-    let min_score = *relevant_scores.iter().min().unwrap_or(&0);
-    let max_score = *relevant_scores.iter().max().unwrap_or(&0);
+    for (index, entry) in scores.iter().enumerate() {
+        let score = entry.score;
+        min_all = min_all.min(score);
+        max_all = max_all.max(score);
+        if weights
+            .get(index)
+            .is_some_and(|&weight| weight >= PLOT_WEIGHT_THRESHOLD)
+        {
+            let (min, max) = weighted_bounds.get_or_insert((score, score));
+            *min = (*min).min(score);
+            *max = (*max).max(score);
+        }
+    }
+    let (min_score, max_score) = weighted_bounds.unwrap_or((min_all, max_all));
 
     // 余白計算
     let range = max_score.abs_diff(min_score) as f64;
@@ -358,7 +336,7 @@ mod tests {
             current_stats,
             &[],
         );
-        let polygons = standard_deviation_band_polygons(
+        let band = standard_deviation_band_points(
             WeightedAverageMode::Current,
             &centers,
             &widths,
@@ -368,15 +346,15 @@ mod tests {
         );
 
         assert_eq!(line, vec![[0.0, 50.0], [1.75, 50.0]]);
-        assert_eq!(
-            polygons,
-            vec![vec![[0.0, 45.0], [1.75, 45.0], [1.75, 55.0], [0.0, 55.0],]]
-        );
+        let band = band.unwrap();
+        assert_eq!(band.xs, [0.0, 1.75]);
+        assert_eq!(band.lower, [45.0, 45.0]);
+        assert_eq!(band.upper, [55.0, 55.0]);
     }
 
     #[test]
     fn history_band_uses_each_point_std() {
-        let polygons = standard_deviation_band_polygons(
+        let band = standard_deviation_band_points(
             WeightedAverageMode::History,
             &[0.5, 1.5, 2.5],
             &[1.0, 1.0, 1.0],
@@ -401,15 +379,10 @@ mod tests {
             true,
         );
 
-        assert_eq!(polygons.len(), 2);
-        assert_eq!(
-            polygons[0],
-            vec![[0.5, 9.0], [1.5, 18.0], [1.5, 22.0], [0.5, 11.0],]
-        );
-        assert_eq!(
-            polygons[1],
-            vec![[1.5, 18.0], [2.5, 27.0], [2.5, 33.0], [1.5, 22.0],]
-        );
+        let band = band.unwrap();
+        assert_eq!(band.xs, [0.5, 1.5, 2.5]);
+        assert_eq!(band.lower, [9.0, 18.0, 27.0]);
+        assert_eq!(band.upper, [11.0, 22.0, 33.0]);
     }
 
     #[test]
@@ -425,7 +398,7 @@ mod tests {
             },
             &[],
         );
-        let empty_band = standard_deviation_band_polygons(
+        let empty_band = standard_deviation_band_points(
             WeightedAverageMode::History,
             &empty_centers,
             &[],
@@ -446,7 +419,7 @@ mod tests {
             },
             &[],
         );
-        let empty_current_band = standard_deviation_band_polygons(
+        let empty_current_band = standard_deviation_band_points(
             WeightedAverageMode::Current,
             &empty_centers,
             &[],
@@ -459,9 +432,9 @@ mod tests {
         );
 
         assert!(empty_line.is_empty());
-        assert!(empty_band.is_empty());
+        assert!(empty_band.is_none());
         assert!(empty_current_line.is_empty());
-        assert!(empty_current_band.is_empty());
+        assert!(empty_current_band.is_none());
 
         let one_center = bar_centers(&[1.0]);
         let one_line = mean_line_points(
@@ -477,7 +450,7 @@ mod tests {
                 std: 3.0,
             }],
         );
-        let one_band = standard_deviation_band_polygons(
+        let one_band = standard_deviation_band_points(
             WeightedAverageMode::History,
             &one_center,
             &[1.0],
@@ -501,7 +474,7 @@ mod tests {
             },
             &[],
         );
-        let one_current_band = standard_deviation_band_polygons(
+        let one_current_band = standard_deviation_band_points(
             WeightedAverageMode::Current,
             &one_center,
             &[1.0],
@@ -514,14 +487,12 @@ mod tests {
         );
 
         assert_eq!(one_line, vec![[0.5, 42.0]]);
-        assert_eq!(one_band.len(), 1);
-        assert_eq!(
-            one_band[0],
-            vec![[0.0, 39.0], [1.0, 39.0], [1.0, 45.0], [0.0, 45.0]]
-        );
-        assert!(one_band[0].iter().flatten().all(|value| value.is_finite()));
+        let one_band = one_band.unwrap();
+        assert_eq!(one_band.xs, [0.0, 1.0]);
+        assert_eq!(one_band.lower, [39.0, 39.0]);
+        assert_eq!(one_band.upper, [45.0, 45.0]);
         assert_eq!(one_current_line, vec![[0.0, 42.0], [1.0, 42.0]]);
-        assert_eq!(one_current_band, one_band);
+        assert_eq!(one_current_band, Some(one_band));
     }
 
     #[test]

@@ -1,12 +1,16 @@
 mod model;
 
 use self::model::{
-    BAR_BASE_COLOR, ChartModel, fallback_y_bounds, fallback_y_transform, find_clicked_bar,
+    BAR_BASE_COLOR, BandPoints, ChartModel, fallback_y_bounds, fallback_y_transform,
+    find_clicked_bar,
 };
-use crate::domain::ScoreEntry;
+pub(super) use self::model::{PlotParams, calculate_plot_params};
+use crate::domain::{ScoreEntry, StatsPoint, WeightedStats};
 use crate::ui::format::CommaDisplay;
 use eframe::egui;
-use egui_plot::{Bar, BarChart, Corner, Legend, Plot, PlotMemory, PlotResponse, PlotUi, Polygon};
+use egui_plot::{
+    Bar, BarChart, Corner, FilledArea, Legend, Plot, PlotMemory, PlotResponse, PlotUi,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -43,7 +47,9 @@ impl Default for ChartSettings {
 
 pub(super) struct ChartViewProps<'a> {
     pub(super) scores: &'a [ScoreEntry],
-    pub(super) decay_rate: f64,
+    pub(super) stats: &'a WeightedStats,
+    pub(super) plot_params: &'a PlotParams,
+    pub(super) stats_series: &'a [StatsPoint],
     pub(super) settings: ChartSettings,
     pub(super) reset_bounds: bool,
     pub(super) selected_index: &'a mut Option<usize>,
@@ -60,11 +66,12 @@ impl WeightedScoreChart {
     pub(super) fn show(&self, ui: &mut egui::Ui, props: ChartViewProps<'_>) {
         let model = ChartModel::new(
             props.scores,
-            props.decay_rate,
+            props.stats,
+            props.stats_series,
             props.settings,
             *props.selected_index,
         );
-        let clicked_index = self.draw_plot(ui, model, props.reset_bounds);
+        let clicked_index = self.draw_plot(ui, model, props.plot_params, props.reset_bounds);
 
         if let Some(index) = clicked_index {
             let selection = (index != usize::MAX).then_some(index);
@@ -77,13 +84,18 @@ impl WeightedScoreChart {
     // グラフ表示とポインター操作
     // =================================================================
 
-    fn draw_plot(&self, ui: &mut egui::Ui, model: ChartModel, reset_bounds: bool) -> Option<usize> {
+    fn draw_plot(
+        &self,
+        ui: &mut egui::Ui,
+        model: ChartModel,
+        y_range: &PlotParams,
+        reset_bounds: bool,
+    ) -> Option<usize> {
         let ChartModel {
             bars,
             boundaries,
             mean_points,
-            band_polygons,
-            y_range,
+            band_points,
         } = model;
         let plot_height = ui.available_height() * 0.6; // 画面の縦幅6割を使用
         let plot_id = ui.make_persistent_id("score_plot");
@@ -120,9 +132,11 @@ impl WeightedScoreChart {
             if reset_bounds && uses_default_y_bounds {
                 plot_ui.set_auto_bounds(egui::Vec2b::new(true, true));
             }
-            self.show_standard_deviation_band(plot_ui, &band_polygons);
+            if let Some(points) = band_points {
+                self.show_standard_deviation_band(plot_ui, &points);
+            }
             self.show_bars(plot_ui, bars);
-            self.show_average_line(plot_ui, &mean_points);
+            self.show_average_line(plot_ui, mean_points);
         });
 
         let reset_button_response = PlotMemory::load(ui, plot_id)
@@ -188,30 +202,26 @@ impl WeightedScoreChart {
     }
 
     /// 加重標準偏差帯描画
-    fn show_standard_deviation_band(&self, plot_ui: &mut PlotUi, band_polygons: &[Vec<[f64; 2]>]) {
+    fn show_standard_deviation_band(&self, plot_ui: &mut PlotUi, points: &BandPoints) {
         let band_color = egui::Color32::ORANGE.linear_multiply(0.2);
 
-        for (index, points) in band_polygons.iter().enumerate() {
-            let name = if index == 0 { "加重標準偏差" } else { "" };
-            plot_ui.polygon(
-                Polygon::new(name, points.clone())
-                    .id(("weighted_std_band", index))
-                    .fill_color(band_color)
-                    .stroke(egui::Stroke::new(1.0, band_color))
-                    .highlight(false)
-                    .allow_hover(false),
-            );
-        }
+        plot_ui.add(
+            FilledArea::new("加重標準偏差", &points.xs, &points.lower, &points.upper)
+                .id(("weighted_std_band", 0usize))
+                .fill_color(band_color)
+                .stroke(egui::Stroke::new(1.0, band_color))
+                .allow_hover(false),
+        );
     }
 
     /// 平均線描画
-    fn show_average_line(&self, plot_ui: &mut PlotUi, mean_points: &[[f64; 2]]) {
+    fn show_average_line(&self, plot_ui: &mut PlotUi, mean_points: Vec<[f64; 2]>) {
         if mean_points.is_empty() {
             return;
         }
 
         plot_ui.line(
-            egui_plot::Line::new("加重平均", egui_plot::PlotPoints::new(mean_points.to_vec()))
+            egui_plot::Line::new("加重平均", egui_plot::PlotPoints::new(mean_points))
                 .color(egui::Color32::ORANGE)
                 .style(egui_plot::LineStyle::Dashed { length: 10.0 })
                 .highlight(false)

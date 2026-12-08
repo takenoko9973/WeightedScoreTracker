@@ -2,10 +2,14 @@ mod chart;
 mod history;
 mod score_input;
 
-use crate::domain::{ItemData, TrackerModel, WeightedStats, calculate_stats};
+use crate::domain::{
+    ItemData, StatsPoint, TrackerModel, WeightedStats, calculate_stats, calculate_stats_series,
+};
 use crate::ui::action::Action;
 pub(crate) use crate::ui::central_panel::chart::{ChartSettings, WeightedAverageMode};
-use crate::ui::central_panel::chart::{ChartViewProps, WeightedScoreChart};
+use crate::ui::central_panel::chart::{
+    ChartViewProps, PlotParams, WeightedScoreChart, calculate_plot_params,
+};
 use crate::ui::central_panel::history::HistoryList;
 use crate::ui::central_panel::score_input::ScoreInput;
 use crate::ui::format::CommaDisplay;
@@ -15,22 +19,65 @@ const INPUT_TO_ITEM_SETTINGS_GAP: f32 = 8.0;
 const ITEM_TO_CHART_SETTINGS_GAP: f32 = 8.0;
 pub(crate) const CHART_SETTINGS_STORAGE_KEY: &str = "weighted_score_tracker.chart_settings";
 
-#[derive(Clone, Debug, PartialEq)]
-struct ChartDataSignature {
+struct CachedItemChartData {
     category_name: String,
     item_name: String,
-    scores_in_order: Vec<i64>,
-    decay_rate: f64,
+    decay_rate_bits: u64,
+    scores: Vec<i64>,
+    stats: WeightedStats,
+    plot_params: PlotParams,
+    stats_series: Option<Vec<StatsPoint>>,
 }
 
-impl ChartDataSignature {
+impl CachedItemChartData {
     fn new(category_name: &str, item_name: &str, item_data: &ItemData) -> Self {
+        let stats = calculate_stats(&item_data.scores, item_data.decay_rate);
+        let plot_params = calculate_plot_params(&item_data.scores, &stats.weights);
         Self {
             category_name: category_name.to_owned(),
             item_name: item_name.to_owned(),
-            scores_in_order: item_data.scores.iter().map(|entry| entry.score).collect(),
-            decay_rate: item_data.decay_rate,
+            decay_rate_bits: item_data.decay_rate.to_bits(),
+            scores: item_data.scores.iter().map(|entry| entry.score).collect(),
+            stats,
+            plot_params,
+            stats_series: None,
         }
+    }
+
+    fn matches(&self, category_name: &str, item_name: &str, item_data: &ItemData) -> bool {
+        self.category_name == category_name
+            && self.item_name == item_name
+            && self.decay_rate_bits == item_data.decay_rate.to_bits()
+            && self.scores.len() == item_data.scores.len()
+            && self
+                .scores
+                .iter()
+                .copied()
+                .eq(item_data.scores.iter().map(|entry| entry.score))
+    }
+
+    fn refresh<'a>(
+        cache: &'a mut Option<Self>,
+        cat_name: &str,
+        item_name: &str,
+        item_data: &ItemData,
+        average_mode: WeightedAverageMode,
+    ) -> (&'a Self, bool) {
+        let reset_bounds = !cache
+            .as_ref()
+            .is_some_and(|cached| cached.matches(cat_name, item_name, item_data));
+        if reset_bounds {
+            *cache = None;
+        }
+
+        let cached = cache.get_or_insert_with(|| Self::new(cat_name, item_name, item_data));
+        if average_mode == WeightedAverageMode::History {
+            cached.stats_series.get_or_insert_with(|| {
+                calculate_stats_series(&item_data.scores, item_data.decay_rate)
+            });
+        }
+
+        (cached, reset_bounds)
     }
 }
 
@@ -48,7 +95,7 @@ pub struct CentralPanel {
 
     selected_index: Option<usize>,
     scroll_req_index: Option<usize>,
-    previous_chart_data: Option<ChartDataSignature>,
+    cached_chart_data: Option<CachedItemChartData>,
 }
 
 impl CentralPanel {
@@ -64,7 +111,7 @@ impl CentralPanel {
 
             selected_index: None,   // 選択中インデックス
             scroll_req_index: None, // リストに対するスクロール処理用インデックス
-            previous_chart_data: None,
+            cached_chart_data: None,
         }
     }
 
@@ -93,7 +140,7 @@ impl CentralPanel {
                 let (Some(cat_name), Some(item_name)) =
                     (&model.selection.category, &model.selection.item)
                 else {
-                    self.previous_chart_data = None;
+                    self.cached_chart_data = None;
                     ui.centered_and_justified(|ui| {
                         ui.label("左のリストから項目を選択するか、追加してください");
                     });
@@ -102,27 +149,29 @@ impl CentralPanel {
 
                 // データ取得
                 let Ok(item_data) = model.data.get_item(cat_name, item_name) else {
-                    self.previous_chart_data = None;
+                    self.cached_chart_data = None;
                     ui.label("項目データ読み込みエラー");
                     return None;
                 };
 
-                // ===========================================
-
-                // ヘッダー
-                self.draw_header(ui, item_data);
+                let (chart_data, reset_bounds) = CachedItemChartData::refresh(
+                    &mut self.cached_chart_data,
+                    cat_name,
+                    item_name,
+                    item_data,
+                    self.weighted_average_mode,
+                );
+                Self::draw_header(ui, &chart_data.stats);
                 ui.separator();
 
                 // グラフ
-                let chart_data = ChartDataSignature::new(cat_name, item_name, item_data);
-                let reset_bounds = self.previous_chart_data.as_ref() != Some(&chart_data);
-                self.previous_chart_data = Some(chart_data);
-
                 WeightedScoreChart::new().show(
                     ui,
                     ChartViewProps {
                         scores: &item_data.scores,
-                        decay_rate: item_data.decay_rate,
+                        stats: &chart_data.stats,
+                        plot_params: &chart_data.plot_params,
+                        stats_series: chart_data.stats_series.as_deref().unwrap_or_default(),
                         settings: ChartSettings {
                             average_mode: self.weighted_average_mode,
                             show_std_band: self.show_weighted_std_band,
@@ -175,10 +224,10 @@ impl CentralPanel {
     }
 
     /// ヘッダー（統計情報）の描画
-    fn draw_header(&self, ui: &mut egui::Ui, item_data: &ItemData) {
+    fn draw_header(ui: &mut egui::Ui, stats: &WeightedStats) {
         let WeightedStats {
             mean, std, count, ..
-        } = calculate_stats(&item_data.scores, item_data.decay_rate);
+        } = stats;
 
         ui.horizontal(|ui| {
             ui.label(
@@ -289,6 +338,28 @@ impl CentralPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{AppData, ScoreEntry};
+    use chrono::{Duration, Utc};
+
+    fn chart_item() -> ItemData {
+        let now = Utc::now();
+        ItemData {
+            scores: vec![
+                ScoreEntry {
+                    score: 10,
+                    timestamp: now,
+                },
+                ScoreEntry {
+                    score: 20,
+                    timestamp: now,
+                },
+            ],
+            decay_rate: 0.9,
+            subtitle: String::new(),
+            tag_ids: Vec::new(),
+            updated_at: now,
+        }
+    }
 
     #[test]
     fn item_settings_button_dispatches_edit_item_action() {
@@ -316,57 +387,107 @@ mod tests {
     }
 
     #[test]
-    fn chart_data_signature_tracks_only_chart_data() {
-        let same = ChartDataSignature {
-            category_name: "Cat".to_string(),
-            item_name: "Item".to_string(),
-            scores_in_order: vec![10, 20],
-            decay_rate: 0.9,
+    fn chart_bounds_reset_for_data_changes_and_ignore_metadata() {
+        let mut cache = None;
+        let mut reset_bounds = |category: &str, item: &str, data: &ItemData| {
+            CachedItemChartData::refresh(
+                &mut cache,
+                category,
+                item,
+                data,
+                WeightedAverageMode::Current,
+            )
+            .1
         };
+        let mut item = chart_item();
 
-        assert_eq!(same, same.clone());
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                category_name: "Other".to_string(),
-                ..same.clone()
-            }
+        assert!(reset_bounds("Cat", "Item", &item));
+        assert!(!reset_bounds("Cat", "Item", &item));
+        item.scores[0].timestamp += Duration::seconds(1);
+        item.updated_at += Duration::seconds(1);
+        assert!(!reset_bounds("Cat", "Item", &item));
+        item.subtitle = "memo".to_owned();
+        assert!(!reset_bounds("Cat", "Item", &item));
+        item.tag_ids.push(1);
+        assert!(!reset_bounds("Cat", "Item", &item));
+
+        item.scores[0].score = 30;
+        assert!(reset_bounds("Cat", "Item", &item));
+        item.scores.swap(0, 1);
+        assert!(reset_bounds("Cat", "Item", &item));
+        item.scores.pop();
+        assert!(reset_bounds("Cat", "Item", &item));
+        item.decay_rate = 0.8;
+        assert!(reset_bounds("Cat", "Item", &item));
+        assert!(reset_bounds("Cat", "Renamed", &item));
+        assert!(reset_bounds("Other", "Renamed", &item));
+        assert!(!reset_bounds("Other", "Renamed", &item));
+    }
+
+    #[test]
+    fn unselected_or_missing_item_resets_bounds_on_reselection() {
+        let mut model = TrackerModel::new(AppData::default());
+        model.add_category("Cat".to_owned()).unwrap();
+        model
+            .add_item("Cat", "Item".to_owned(), String::new(), 0.9, Vec::new())
+            .unwrap();
+        model.add_score("Cat", "Item", 10).unwrap();
+        let ctx = egui::Context::default();
+        let mut panel = CentralPanel::new(None);
+
+        for item_name in [None, Some("Missing".to_owned())] {
+            model.select_item("Cat".to_owned(), "Item".to_owned());
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                panel.show(ui, &model, true);
+            });
+            output.drop_without_applying_deltas();
+            assert!(panel.cached_chart_data.is_some());
+
+            model.selection.item = item_name;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                panel.show(ui, &model, true);
+            });
+            output.drop_without_applying_deltas();
+            assert!(panel.cached_chart_data.is_none());
+
+            model.select_item("Cat".to_owned(), "Item".to_owned());
+            let (_, reset_bounds) = CachedItemChartData::refresh(
+                &mut panel.cached_chart_data,
+                "Cat",
+                "Item",
+                model.get_item("Cat", "Item").unwrap(),
+                panel.weighted_average_mode,
+            );
+            assert!(reset_bounds);
+        }
+    }
+
+    #[test]
+    fn history_mode_fills_the_series_without_resetting_bounds() {
+        let mut cache = None;
+        let item = chart_item();
+        let (current_data, reset_bounds) = CachedItemChartData::refresh(
+            &mut cache,
+            "Cat",
+            "Item",
+            &item,
+            WeightedAverageMode::Current,
         );
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                item_name: "Other".to_string(),
-                ..same.clone()
-            }
+        assert!(reset_bounds);
+        assert!(current_data.stats_series.is_none());
+
+        let (history_data, reset_bounds) = CachedItemChartData::refresh(
+            &mut cache,
+            "Cat",
+            "Item",
+            &item,
+            WeightedAverageMode::History,
         );
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                scores_in_order: vec![10, 30],
-                ..same.clone()
-            }
-        );
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                scores_in_order: vec![20, 10],
-                ..same.clone()
-            }
-        );
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                scores_in_order: vec![10],
-                ..same.clone()
-            }
-        );
-        assert_ne!(
-            same,
-            ChartDataSignature {
-                decay_rate: 0.8,
-                ..same.clone()
-            }
-        );
+        assert!(!reset_bounds);
+        let series = history_data.stats_series.as_ref().unwrap();
+        assert_eq!(series.len(), item.scores.len());
+        assert_eq!(series[0].mean, 10.0);
+        assert!((series[1].mean - history_data.stats.mean).abs() < 1e-9);
     }
 
     #[test]
