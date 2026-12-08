@@ -171,13 +171,7 @@ impl WeightedScoreChart {
         let uses_default_y_bounds = overlays.min_y < overlays.max_y;
 
         if !uses_default_y_bounds {
-            restore_fallback_y_bounds(
-                ui.ctx(),
-                plot_id,
-                overlays.min_y,
-                overlays.max_y,
-                reset_bounds,
-            );
+            restore_fallback_y_bounds(ui, plot_id, overlays.min_y, overlays.max_y, reset_bounds);
         }
 
         let mut plot = Plot::new("score_plot")
@@ -212,7 +206,7 @@ impl WeightedScoreChart {
             self.show_average_line(plot_ui, overlays.mean_points);
         });
 
-        let reset_button_response = PlotMemory::load(ui.ctx(), plot_id)
+        let reset_button_response = PlotMemory::load(ui, plot_id)
             .filter(|memory| {
                 if uses_default_y_bounds {
                     !memory.auto_bounds.y
@@ -228,13 +222,13 @@ impl WeightedScoreChart {
                     .order(egui::Order::Foreground)
                     .movable(false)
                     .enabled(ui.is_enabled())
-                    .show(ui.ctx(), |ui| {
+                    .show(ui, |ui| {
                         let response = ui
                             .add(egui::Button::new("↺"))
                             .on_hover_text("Y軸を自動調整に戻す");
                         response.widget_info(|| {
                             egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
+                                egui::Role::Button,
                                 ui.is_enabled(),
                                 "Y軸を自動調整に戻す",
                             )
@@ -251,10 +245,10 @@ impl WeightedScoreChart {
             .as_ref()
             .is_some_and(egui::Response::contains_pointer);
 
-        if reset_button_clicked && let Some(mut memory) = PlotMemory::load(ui.ctx(), plot_id) {
+        if reset_button_clicked && let Some(mut memory) = PlotMemory::load(ui, plot_id) {
             memory.auto_bounds.y = true;
-            memory.store(ui.ctx(), plot_id);
-            ui.ctx().request_repaint();
+            memory.store(ui, plot_id);
+            ui.request_repaint();
         }
 
         (!button_blocks_plot)
@@ -282,7 +276,7 @@ impl WeightedScoreChart {
             let name = if index == 0 { "加重標準偏差" } else { "" };
             plot_ui.polygon(
                 Polygon::new(name, points.clone())
-                    .id(egui::Id::new(("weighted_std_band", index)))
+                    .id(("weighted_std_band", index))
                     .fill_color(band_color)
                     .stroke(egui::Stroke::new(1.0, band_color))
                     .highlight(false)

@@ -255,6 +255,7 @@ mod tests {
     use crate::ui::central_panel::{
         CHART_SETTINGS_STORAGE_KEY, ChartSettings, WeightedAverageMode,
     };
+    use eframe::Storage;
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -289,6 +290,25 @@ mod tests {
             assert!(!interaction.selectable_labels);
             assert!(!interaction.multi_widget_text_select);
         }
+    }
+
+    #[test]
+    fn chart_settings_restore_from_eframe_036_snapshot() {
+        let expected = ChartSettings {
+            average_mode: WeightedAverageMode::History,
+            show_std_band: true,
+        };
+        let mut storage = TestStorage::default();
+        // eframe 0.36.2 の set_value が保存した RON。
+        storage.set_string(
+            CHART_SETTINGS_STORAGE_KEY,
+            "(average_mode:History,show_std_band:true)".to_owned(),
+        );
+
+        assert_eq!(
+            eframe::get_value::<ChartSettings>(&storage, CHART_SETTINGS_STORAGE_KEY),
+            Some(expected),
+        );
     }
 
     #[test]

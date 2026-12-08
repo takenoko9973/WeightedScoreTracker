@@ -176,7 +176,6 @@ pub fn show(
     action
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_single_category(
     ui: &mut egui::Ui,
     cat_name: &str,

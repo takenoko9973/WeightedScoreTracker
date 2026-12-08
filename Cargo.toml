@@ -2,18 +2,20 @@
 name = "WeightedScoreTracker"
 version = "0.6.2"
 edition = "2024"
+rust-version = "1.100"
 
 [dependencies]
 # GUI本体
-eframe = { version = "0.36", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "wgpu_no_default_features",
     "default_fonts",
+    "clipboard",
     "persistence",
     "wayland",
     "x11",
 ] }
 # グラフ描画
-egui_plot = "0.37"
+egui_plot = "0.39"
 # OpenGL バックエンド
 wgpu = { version = "30.0", default-features = false, features = ["gles"] }
 # シリアライズ
@@ -31,13 +33,16 @@ winit = { version = "0.30", default-features = false, features = [
     "wayland-dlopen",
 ] }
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
+allow_attributes = "warn"
 dbg_macro = "warn"
 large_enum_variant = "warn"
 needless_collect = "warn"
 redundant_clone = "warn"
 todo = "warn"
-undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 opt-level = 3     # 最高レベルの最適化

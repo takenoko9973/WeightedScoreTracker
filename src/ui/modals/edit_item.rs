@@ -22,7 +22,6 @@ pub struct EditItemModal {
 }
 
 impl EditItemModal {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cat_name: String,
         item_name: String,
