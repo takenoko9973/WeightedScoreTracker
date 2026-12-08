@@ -2,8 +2,32 @@ use crate::domain::{CategoryData, ItemData, TagData, TagId};
 use crate::ui::state::ItemSort;
 use std::collections::{HashMap, HashSet};
 
-fn contains_lowercase_query(text: &str, lowercase_query: &str) -> bool {
-    lowercase_query.is_empty() || text.to_lowercase().contains(lowercase_query)
+// =================================================================
+// 検索語と選択タグによる絞り込み
+// =================================================================
+
+pub(super) fn filtered_item_names<'a>(
+    cat_data: &'a CategoryData,
+    category_matches: bool,
+    lowercase_query: &str,
+    selected_tag_ids: &HashSet<TagId>,
+    tags: &HashMap<TagId, TagData>,
+) -> Vec<&'a str> {
+    cat_data
+        .items
+        .iter()
+        .filter_map(|(name, item)| {
+            // カテゴリ名が一致すれば項目名などの一致を省略できるが、選択タグは引き続き必須とする。
+            let search_matches =
+                category_matches || item_matches_query(name, item, tags, lowercase_query);
+            (search_matches && matches_selected_tags(item, selected_tag_ids))
+                .then_some(name.as_str())
+        })
+        .collect()
+}
+
+pub(super) fn category_matches_query(name: &str, lowercase_query: &str) -> bool {
+    !lowercase_query.is_empty() && contains_lowercase_query(name, lowercase_query)
 }
 
 fn item_matches_query(
@@ -25,24 +49,21 @@ fn matches_selected_tags(item: &ItemData, selected_tag_ids: &HashSet<TagId>) -> 
     selected_tag_ids.iter().all(|id| item.tag_ids.contains(id))
 }
 
-pub(super) fn filtered_item_names<'a>(
-    cat_data: &'a CategoryData,
-    category_matches: bool,
-    lowercase_query: &str,
-    selected_tag_ids: &HashSet<TagId>,
-    tags: &HashMap<TagId, TagData>,
-) -> Vec<&'a str> {
-    cat_data
-        .items
-        .iter()
-        .filter_map(|(name, item)| {
-            let search_matches =
-                category_matches || item_matches_query(name, item, tags, lowercase_query);
-            (search_matches && matches_selected_tags(item, selected_tag_ids))
-                .then_some(name.as_str())
-        })
-        .collect()
+fn contains_lowercase_query(text: &str, lowercase_query: &str) -> bool {
+    lowercase_query.is_empty() || text.to_lowercase().contains(lowercase_query)
 }
+
+// =================================================================
+// 絞り込み時のカテゴリの展開
+// =================================================================
+
+pub(super) fn should_force_category_open(has_filter: bool, visible_item_count: usize) -> bool {
+    has_filter && visible_item_count > 0
+}
+
+// =================================================================
+// 最近更新順・名前順の並べ替え
+// =================================================================
 
 pub(super) fn sort_item_names(names: &mut [&str], cat_data: &CategoryData, sort: ItemSort) {
     match sort {
@@ -57,14 +78,6 @@ pub(super) fn sort_item_names(names: &mut [&str], cat_data: &CategoryData, sort:
         }),
         ItemSort::Name => names.sort_by_cached_key(|&name| (name.to_lowercase(), name)),
     }
-}
-
-pub(super) fn category_matches_query(name: &str, lowercase_query: &str) -> bool {
-    !lowercase_query.is_empty() && contains_lowercase_query(name, lowercase_query)
-}
-
-pub(super) fn should_force_category_open(has_filter: bool, visible_item_count: usize) -> bool {
-    has_filter && visible_item_count > 0
 }
 
 #[cfg(test)]

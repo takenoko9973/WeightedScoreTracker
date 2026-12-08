@@ -11,7 +11,6 @@ pub enum ItemSort {
 
 #[derive(Default)]
 pub struct UiState {
-    /// エラーメッセージ
     pub error_message: Option<String>,
     pub search_query: String,
     pub selected_tag_ids: HashSet<TagId>,

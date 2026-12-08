@@ -4,11 +4,9 @@ use crate::ui::format::CommaDisplay;
 use eframe::egui;
 use eframe::egui::UiKind;
 
-const COPY_SCORE_MENU_LABEL: &str = "📋 スコアをコピー";
-
-fn copied_text_if_requested(clicked: bool, score: i64) -> Option<String> {
-    clicked.then(|| score.to_string())
-}
+// =================================================================
+// 新しい順の履歴一覧とスクロール
+// =================================================================
 
 pub struct HistoryList<'a> {
     score_entries: &'a [ScoreEntry],
@@ -39,7 +37,7 @@ impl<'a> HistoryList<'a> {
                 return None;
             }
 
-            // text_style_height にはカスタムフォントの拡大率が反映される。
+            // カスタムフォントの拡大時も仮想スクロールの行高が実際の描画と一致するようにする。
             let spacing = ui.spacing();
             let row_height = spacing.interact_size.y.max(
                 ui.text_style_height(&egui::TextStyle::Button) + 2.0 * spacing.button_padding.y,
@@ -51,8 +49,10 @@ impl<'a> HistoryList<'a> {
                     if let Some(target_index) =
                         scroll_req_index.take().filter(|&index| index < total)
                     {
+                        // 古い順の履歴位置を新しい順の表示行に変換し、未描画の行も座標で指定する。
                         let display_row = total - 1 - target_index;
                         let first_visible_y = ui.max_rect().top();
+                        // 仮想リストの描画範囲は途中から始まるため、先頭行の座標を逆算する。
                         let content_top = first_visible_y - visible_rows.start as f32 * row_stride;
                         let target_y = content_top + display_row as f32 * row_stride;
                         let target_rect = egui::Rect::from_min_size(
@@ -84,6 +84,12 @@ impl<'a> HistoryList<'a> {
     }
 }
 
+// =================================================================
+// 履歴行の表示・選択・コピー
+// =================================================================
+
+const COPY_SCORE_MENU_LABEL: &str = "📋 スコアをコピー";
+
 struct HistoryRow<'a> {
     index: usize,
     entry: &'a ScoreEntry,
@@ -112,13 +118,11 @@ impl<'a> HistoryRow<'a> {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_height(row_height);
-                // 削除ボタン
                 let del_button = ui.button("🗑").on_hover_text("削除");
                 if del_button.clicked() {
                     action = Some(Action::ShowDeleteScoreConfirm(self.index));
                 }
 
-                // 日付フォーマット
                 let local_time = self.entry.timestamp.with_timezone(&chrono::Local);
                 let date_str = local_time.format("%Y-%m-%d %H:%M").to_string();
                 let label_text = format!(
@@ -128,14 +132,12 @@ impl<'a> HistoryRow<'a> {
                     self.entry.score.to_comma()
                 );
 
-                // ラベル
                 let response_label =
                     ui.add(egui::Button::selectable(self.is_selected, label_text).truncate());
                 if response_label.clicked() {
                     *selected_index = Some(self.index);
                 }
 
-                // 右クリックメニュー: スコアコピー
                 let mut copied_text = None;
                 response_label.context_menu(|ui| {
                     let clicked = ui.button(COPY_SCORE_MENU_LABEL).clicked();
@@ -152,6 +154,10 @@ impl<'a> HistoryRow<'a> {
 
         action
     }
+}
+
+fn copied_text_if_requested(clicked: bool, score: i64) -> Option<String> {
+    clicked.then(|| score.to_string())
 }
 
 #[cfg(test)]
@@ -267,21 +273,18 @@ mod tests {
 
     #[test]
     fn copied_text_is_generated_when_copy_menu_is_clicked() {
-        // 右クリックメニューのコピー操作が選択されたときに、スコア文字列が生成されることを確認する。
         let copied = copied_text_if_requested(true, 12345);
         assert_eq!(copied, Some("12345".to_string()));
     }
 
     #[test]
     fn copied_text_is_none_when_copy_menu_is_not_clicked() {
-        // 右クリックメニューのコピー操作が未選択なら、コピー文字列が生成されないことを確認する。
         let copied = copied_text_if_requested(false, 12345);
         assert_eq!(copied, None);
     }
 
     #[test]
     fn copy_menu_label_is_expected_text() {
-        // 履歴行の右クリックメニューに表示するラベル文言が意図した値であることを確認する。
         assert_eq!(COPY_SCORE_MENU_LABEL, "📋 スコアをコピー");
     }
 }

@@ -13,6 +13,10 @@ use egui_plot::{
 };
 use serde::{Deserialize, Serialize};
 
+// =================================================================
+// 加重平均の表示モードと標準偏差帯の設定
+// =================================================================
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(crate) enum WeightedAverageMode {
     Hidden,
@@ -45,6 +49,10 @@ impl Default for ChartSettings {
     }
 }
 
+// =================================================================
+// グラフ描画と履歴行の選択
+// =================================================================
+
 pub(super) struct ChartViewProps<'a> {
     pub(super) scores: &'a [ScoreEntry],
     pub(super) stats: &'a WeightedStats,
@@ -63,6 +71,10 @@ impl WeightedScoreChart {
         Self
     }
 
+    // =================================================================
+    // グラフの表示とクリックから履歴行への連動
+    // =================================================================
+
     pub(super) fn show(&self, ui: &mut egui::Ui, props: ChartViewProps<'_>) {
         let model = ChartModel::new(
             props.scores,
@@ -80,8 +92,23 @@ impl WeightedScoreChart {
         }
     }
 
+    fn check_click(
+        &self,
+        plot_response: &PlotResponse<()>,
+        boundaries: &[f64],
+        width: f64,
+    ) -> Option<usize> {
+        if plot_response.response.clicked()
+            && let Some(position) = plot_response.response.interact_pointer_pos()
+        {
+            let pos = plot_response.transform.value_from_position(position);
+            return find_clicked_bar(pos.x, width, boundaries);
+        }
+        None
+    }
+
     // =================================================================
-    // グラフ表示とポインター操作
+    // グラフの描画と Y 軸リセット操作
     // =================================================================
 
     fn draw_plot(
@@ -97,7 +124,8 @@ impl WeightedScoreChart {
             mean_points,
             band_points,
         } = model;
-        let plot_height = ui.available_height() * 0.6; // 画面の縦幅6割を使用
+        // 入力欄と履歴を下に表示するため、パネルの残り高さの 60% をグラフに割り当てる。
+        let plot_height = ui.available_height() * 0.6;
         let plot_id = ui.make_persistent_id("score_plot");
         let uses_default_y_bounds = y_range.min_y < y_range.max_y;
 
@@ -107,7 +135,7 @@ impl WeightedScoreChart {
 
         let mut plot = Plot::new("score_plot")
             .id(plot_id)
-            .height(plot_height) // 固定の高さ
+            .height(plot_height)
             .legend(Legend::default().position(Corner::RightBottom))
             .show_axes([false, true])
             .show_x(false)
@@ -120,10 +148,9 @@ impl WeightedScoreChart {
             .auto_bounds(egui::Vec2b::new(true, false));
 
         if uses_default_y_bounds {
-            // Y軸の復帰先はスコア由来の既存計算式だけに限定する。
             plot = plot.default_y_bounds(y_range.min_y, y_range.max_y);
         } else {
-            // 空履歴・全同値では default_y_bounds が使えないため、従来の経路を保つ。
+            // 空履歴や同値履歴などで Y 軸の上下限に有効な幅がなければ、default_y_bounds は使えない。
             plot = plot.include_y(y_range.max_y).include_y(y_range.min_y);
         }
 
@@ -189,19 +216,10 @@ impl WeightedScoreChart {
             .flatten()
     }
 
-    /// 棒グラフ描画
-    fn show_bars(&self, plot_ui: &mut PlotUi, bars: Vec<Bar>) {
-        plot_ui.bar_chart(
-            BarChart::new("スコア", bars)
-                .highlight(false)
-                .color(BAR_BASE_COLOR) // 凡例のカラー設定
-                .element_formatter(Box::new(|bar, _| {
-                    format!("{}\nスコア: {}", bar.name, bar.value.to_comma_fmt(0))
-                })),
-        );
-    }
+    // =================================================================
+    // 棒・加重平均線・標準偏差帯の描画
+    // =================================================================
 
-    /// 加重標準偏差帯描画
     fn show_standard_deviation_band(&self, plot_ui: &mut PlotUi, points: &BandPoints) {
         let band_color = egui::Color32::ORANGE.linear_multiply(0.2);
 
@@ -214,7 +232,17 @@ impl WeightedScoreChart {
         );
     }
 
-    /// 平均線描画
+    fn show_bars(&self, plot_ui: &mut PlotUi, bars: Vec<Bar>) {
+        plot_ui.bar_chart(
+            BarChart::new("スコア", bars)
+                .highlight(false)
+                .color(BAR_BASE_COLOR)
+                .element_formatter(Box::new(|bar, _| {
+                    format!("{}\nスコア: {}", bar.name, bar.value.to_comma_fmt(0))
+                })),
+        );
+    }
+
     fn show_average_line(&self, plot_ui: &mut PlotUi, mean_points: Vec<[f64; 2]>) {
         if mean_points.is_empty() {
             return;
@@ -228,23 +256,11 @@ impl WeightedScoreChart {
                 .allow_hover(false),
         );
     }
-
-    /// クリック判定
-    fn check_click(
-        &self,
-        plot_response: &PlotResponse<()>,
-        boundaries: &[f64],
-        width: f64,
-    ) -> Option<usize> {
-        if plot_response.response.clicked()
-            && let Some(position) = plot_response.response.interact_pointer_pos()
-        {
-            let pos = plot_response.transform.value_from_position(position);
-            return find_clicked_bar(pos.x, width, boundaries);
-        }
-        None
-    }
 }
+
+// =================================================================
+// 空・同値履歴での Y 軸表示範囲の復帰
+// =================================================================
 
 fn restore_fallback_y_bounds(
     ctx: &egui::Context,
@@ -261,7 +277,7 @@ fn restore_fallback_y_bounds(
         return;
     }
 
-    // include_y と同じ無効なY範囲を渡し、egui_plotの従来の初期化処理で表示範囲を復帰する。
+    // 幅のない上下限を egui_plot の初期化で補正し、Y 軸を初期表示と同じ範囲に戻す。
     let bounds = fallback_y_bounds(*memory.bounds(), *memory.transform().frame(), min_y, max_y);
     memory.set_bounds(bounds);
     memory.auto_bounds.x = reset_bounds || memory.auto_bounds.x;

@@ -2,11 +2,9 @@ use num_format::{Locale, ToFormattedString, parsing::ParseFormatted};
 
 use super::AppError;
 
-pub(super) fn parse_f64(input: &str, message: &str) -> Result<f64, AppError> {
-    input
-        .parse::<f64>()
-        .map_err(|_| AppError::Input(message.to_string()))
-}
+// =================================================================
+// スコアの整数入力
+// =================================================================
 
 pub(super) fn parse_i64(input: &str, message: &str) -> Result<i64, AppError> {
     let input_error = || AppError::Input(message.to_string());
@@ -26,7 +24,7 @@ pub(super) fn parse_i64(input: &str, message: &str) -> Result<i64, AppError> {
         return Err(input_error());
     }
 
-    // num-format の i64 カンマ解析は20バイト固定バッファを使うため、符号なし入力の最大19桁を超えて渡さない。
+    // num-format の i64 解析は 20 バイトの固定バッファを使うため、桁数を i64 の最大 19 桁に制限する。
     if input
         .chars()
         .filter(|character| character.is_ascii_digit())
@@ -45,6 +43,16 @@ pub(super) fn parse_i64(input: &str, message: &str) -> Result<i64, AppError> {
     }
 
     Ok(value)
+}
+
+// =================================================================
+// 減衰率の数値入力
+// =================================================================
+
+pub(super) fn parse_f64(input: &str, message: &str) -> Result<f64, AppError> {
+    input
+        .parse::<f64>()
+        .map_err(|_| AppError::Input(message.to_string()))
 }
 
 #[cfg(test)]

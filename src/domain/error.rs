@@ -17,7 +17,6 @@ impl fmt::Display for DomainError {
     }
 }
 
-// 文字列への変換（UI表示用）
 impl From<DomainError> for String {
     fn from(err: DomainError) -> Self {
         err.to_string()

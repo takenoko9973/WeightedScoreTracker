@@ -20,43 +20,9 @@ const TAG_REGION_MAX_WIDTH: f32 = TAG_REGION_MARKER_COUNT as f32 * TAG_MARKER_WI
     + TAG_REGION_MARKER_COUNT as f32 * TAG_ITEM_SPACING
     + HIDDEN_TAGS_WIDTH;
 
-fn category_menu_action(
-    cat_name: &str,
-    add_item_clicked: bool,
-    edit_clicked: bool,
-    delete_clicked: bool,
-) -> Option<Action> {
-    if add_item_clicked {
-        Some(Action::ShowAddItemModal(cat_name.to_string()))
-    } else if edit_clicked {
-        Some(Action::ShowEditCategoryModal(cat_name.to_string()))
-    } else if delete_clicked {
-        Some(Action::ShowDeleteCategoryConfirm(cat_name.to_string()))
-    } else {
-        None
-    }
-}
-
-fn item_menu_action(
-    cat_name: &str,
-    item_name: &str,
-    edit_clicked: bool,
-    delete_clicked: bool,
-) -> Option<Action> {
-    if edit_clicked {
-        Some(Action::ShowEditItemModal {
-            category: cat_name.to_string(),
-            item: item_name.to_string(),
-        })
-    } else if delete_clicked {
-        Some(Action::ShowDeleteItemConfirm {
-            category: cat_name.to_string(),
-            item: item_name.to_string(),
-        })
-    } else {
-        None
-    }
-}
+// =================================================================
+// カテゴリ一覧と項目行の描画
+// =================================================================
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -291,47 +257,25 @@ fn draw_single_item(
     }
 }
 
-fn tag_region_width(item: &ItemData, tags: &HashMap<TagId, TagData>, available_width: f32) -> f32 {
-    let tag_count = item
+fn item_tooltip(item_name: &str, item: &ItemData, tags: &HashMap<TagId, TagData>) -> String {
+    let tag_names: Vec<_> = item
         .tag_ids
         .iter()
-        .filter(|id| tags.contains_key(id))
-        .count();
-    let marker_width = tag_count as f32 * TAG_MARKER_WIDTH;
-    let spacing_width = tag_count.saturating_sub(1) as f32 * TAG_ITEM_SPACING;
-    (marker_width + spacing_width)
-        .min(TAG_REGION_MAX_WIDTH)
-        .min(available_width.max(0.0))
+        .filter_map(|id| tags.get(id).map(|tag| tag.name.as_str()))
+        .collect();
+    let mut lines = vec![item_name.to_string()];
+    if !item.subtitle.is_empty() {
+        lines.push(item.subtitle.clone());
+    }
+    if !tag_names.is_empty() {
+        lines.push(format!("タグ: {}", tag_names.join(", ")));
+    }
+    lines.join("\n")
 }
 
-fn visible_tag_count(tag_count: usize, available_width: f32) -> usize {
-    let all_markers_width =
-        tag_count as f32 * TAG_MARKER_WIDTH + tag_count.saturating_sub(1) as f32 * TAG_ITEM_SPACING;
-    if all_markers_width <= available_width {
-        return tag_count;
-    }
-
-    let mut used_width = 0.0;
-    let mut shown = 0;
-    for index in 0..tag_count {
-        let hidden_after = tag_count.saturating_sub(index + 1);
-        let marker_spacing = if shown > 0 { TAG_ITEM_SPACING } else { 0.0 };
-        let hidden_indicator_width = if hidden_after > 0 {
-            TAG_ITEM_SPACING + HIDDEN_TAGS_WIDTH
-        } else {
-            0.0
-        };
-        let required_width = marker_spacing + TAG_MARKER_WIDTH + hidden_indicator_width;
-        if used_width + required_width > available_width {
-            break;
-        }
-
-        used_width += marker_spacing + TAG_MARKER_WIDTH;
-        shown += 1;
-    }
-
-    shown
-}
+// =================================================================
+// 項目行のタグ表示と省略数
+// =================================================================
 
 fn draw_item_tags(ui: &mut egui::Ui, item: &ItemData, tags: &HashMap<TagId, TagData>) {
     let tag_data: Vec<_> = item
@@ -374,20 +318,88 @@ fn draw_item_tags(ui: &mut egui::Ui, item: &ItemData, tags: &HashMap<TagId, TagD
     }
 }
 
-fn item_tooltip(item_name: &str, item: &ItemData, tags: &HashMap<TagId, TagData>) -> String {
-    let tag_names: Vec<_> = item
+fn tag_region_width(item: &ItemData, tags: &HashMap<TagId, TagData>, available_width: f32) -> f32 {
+    let tag_count = item
         .tag_ids
         .iter()
-        .filter_map(|id| tags.get(id).map(|tag| tag.name.as_str()))
-        .collect();
-    let mut lines = vec![item_name.to_string()];
-    if !item.subtitle.is_empty() {
-        lines.push(item.subtitle.clone());
+        .filter(|id| tags.contains_key(id))
+        .count();
+    let marker_width = tag_count as f32 * TAG_MARKER_WIDTH;
+    let spacing_width = tag_count.saturating_sub(1) as f32 * TAG_ITEM_SPACING;
+    (marker_width + spacing_width)
+        .min(TAG_REGION_MAX_WIDTH)
+        .min(available_width.max(0.0))
+}
+
+fn visible_tag_count(tag_count: usize, available_width: f32) -> usize {
+    let all_markers_width =
+        tag_count as f32 * TAG_MARKER_WIDTH + tag_count.saturating_sub(1) as f32 * TAG_ITEM_SPACING;
+    if all_markers_width <= available_width {
+        return tag_count;
     }
-    if !tag_names.is_empty() {
-        lines.push(format!("タグ: {}", tag_names.join(", ")));
+
+    let mut used_width = 0.0;
+    let mut shown = 0;
+    for index in 0..tag_count {
+        let hidden_after = tag_count.saturating_sub(index + 1);
+        let marker_spacing = if shown > 0 { TAG_ITEM_SPACING } else { 0.0 };
+        let hidden_indicator_width = if hidden_after > 0 {
+            TAG_ITEM_SPACING + HIDDEN_TAGS_WIDTH
+        } else {
+            0.0
+        };
+        let required_width = marker_spacing + TAG_MARKER_WIDTH + hidden_indicator_width;
+        if used_width + required_width > available_width {
+            break;
+        }
+
+        used_width += marker_spacing + TAG_MARKER_WIDTH;
+        shown += 1;
     }
-    lines.join("\n")
+
+    shown
+}
+
+// =================================================================
+// コンテキストメニューの編集・削除操作
+// =================================================================
+
+fn category_menu_action(
+    cat_name: &str,
+    add_item_clicked: bool,
+    edit_clicked: bool,
+    delete_clicked: bool,
+) -> Option<Action> {
+    if add_item_clicked {
+        Some(Action::ShowAddItemModal(cat_name.to_string()))
+    } else if edit_clicked {
+        Some(Action::ShowEditCategoryModal(cat_name.to_string()))
+    } else if delete_clicked {
+        Some(Action::ShowDeleteCategoryConfirm(cat_name.to_string()))
+    } else {
+        None
+    }
+}
+
+fn item_menu_action(
+    cat_name: &str,
+    item_name: &str,
+    edit_clicked: bool,
+    delete_clicked: bool,
+) -> Option<Action> {
+    if edit_clicked {
+        Some(Action::ShowEditItemModal {
+            category: cat_name.to_string(),
+            item: item_name.to_string(),
+        })
+    } else if delete_clicked {
+        Some(Action::ShowDeleteItemConfirm {
+            category: cat_name.to_string(),
+            item: item_name.to_string(),
+        })
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

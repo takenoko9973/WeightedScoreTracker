@@ -15,78 +15,10 @@ use crate::ui::central_panel::score_input::ScoreInput;
 use crate::ui::format::CommaDisplay;
 use eframe::egui::{self};
 
+// 通常の表示領域に設定欄まで収めつつ、入力欄と設定欄の間隔を保つ。
 const INPUT_TO_ITEM_SETTINGS_GAP: f32 = 8.0;
 const ITEM_TO_CHART_SETTINGS_GAP: f32 = 8.0;
 pub(crate) const CHART_SETTINGS_STORAGE_KEY: &str = "weighted_score_tracker.chart_settings";
-
-struct CachedItemChartData {
-    category_name: String,
-    item_name: String,
-    decay_rate_bits: u64,
-    scores: Vec<i64>,
-    stats: WeightedStats,
-    plot_params: PlotParams,
-    stats_series: Option<Vec<StatsPoint>>,
-}
-
-impl CachedItemChartData {
-    fn new(category_name: &str, item_name: &str, item_data: &ItemData) -> Self {
-        let stats = calculate_stats(&item_data.scores, item_data.decay_rate);
-        let plot_params = calculate_plot_params(&item_data.scores, &stats.weights);
-        Self {
-            category_name: category_name.to_owned(),
-            item_name: item_name.to_owned(),
-            decay_rate_bits: item_data.decay_rate.to_bits(),
-            scores: item_data.scores.iter().map(|entry| entry.score).collect(),
-            stats,
-            plot_params,
-            stats_series: None,
-        }
-    }
-
-    fn matches(&self, category_name: &str, item_name: &str, item_data: &ItemData) -> bool {
-        self.category_name == category_name
-            && self.item_name == item_name
-            && self.decay_rate_bits == item_data.decay_rate.to_bits()
-            && self.scores.len() == item_data.scores.len()
-            && self
-                .scores
-                .iter()
-                .copied()
-                .eq(item_data.scores.iter().map(|entry| entry.score))
-    }
-
-    fn refresh<'a>(
-        cache: &'a mut Option<Self>,
-        cat_name: &str,
-        item_name: &str,
-        item_data: &ItemData,
-        average_mode: WeightedAverageMode,
-    ) -> (&'a Self, bool) {
-        let reset_bounds = !cache
-            .as_ref()
-            .is_some_and(|cached| cached.matches(cat_name, item_name, item_data));
-        if reset_bounds {
-            *cache = None;
-        }
-
-        let cached = cache.get_or_insert_with(|| Self::new(cat_name, item_name, item_data));
-        if average_mode == WeightedAverageMode::History {
-            cached.stats_series.get_or_insert_with(|| {
-                calculate_stats_series(&item_data.scores, item_data.decay_rate)
-            });
-        }
-
-        (cached, reset_bounds)
-    }
-}
-
-fn item_settings_action(cat_name: &str, item_name: &str, clicked: bool) -> Option<Action> {
-    clicked.then(|| Action::ShowEditItemModal {
-        category: cat_name.to_string(),
-        item: item_name.to_string(),
-    })
-}
 
 pub struct CentralPanel {
     score_input_text: String,
@@ -109,19 +41,15 @@ impl CentralPanel {
             weighted_average_mode: chart_settings.average_mode,
             show_weighted_std_band: chart_settings.show_std_band,
 
-            selected_index: None,   // 選択中インデックス
-            scroll_req_index: None, // リストに対するスクロール処理用インデックス
+            selected_index: None,
+            scroll_req_index: None,
             cached_chart_data: None,
         }
     }
 
-    pub(crate) fn save(&self, storage: &mut dyn eframe::Storage) {
-        let chart_settings = ChartSettings {
-            average_mode: self.weighted_average_mode,
-            show_std_band: self.show_weighted_std_band,
-        };
-        eframe::set_value(storage, CHART_SETTINGS_STORAGE_KEY, &chart_settings);
-    }
+    // =================================================================
+    // 統計の要約・グラフ・スコア履歴の表示
+    // =================================================================
 
     pub fn show(
         &mut self,
@@ -132,11 +60,9 @@ impl CentralPanel {
         egui::CentralPanel::default()
             .show(ui, |ui| {
                 if !enabled {
-                    // UIの無効化
                     ui.disable();
                 }
 
-                // カテゴリ未選択
                 let (Some(cat_name), Some(item_name)) =
                     (&model.selection.category, &model.selection.item)
                 else {
@@ -147,7 +73,6 @@ impl CentralPanel {
                     return None;
                 };
 
-                // データ取得
                 let Ok(item_data) = model.data.get_item(cat_name, item_name) else {
                     self.cached_chart_data = None;
                     ui.label("項目データ読み込みエラー");
@@ -164,7 +89,6 @@ impl CentralPanel {
                 Self::draw_header(ui, &chart_data.stats);
                 ui.separator();
 
-                // グラフ
                 WeightedScoreChart::new().show(
                     ui,
                     ChartViewProps {
@@ -184,7 +108,6 @@ impl CentralPanel {
 
                 ui.add_space(10.0);
 
-                // 入力と履歴
                 egui::Frame::NONE
                     .inner_margin(egui::Margin::symmetric(20, 0))
                     .show(ui, |ui| {
@@ -193,7 +116,6 @@ impl CentralPanel {
                             .num_columns(2)
                             .spacing([20.0, 0.0])
                             .show(ui, |ui| {
-                                // 左カラム: 入力
                                 let input_action = ui
                                     .vertical(|ui| {
                                         let input_action =
@@ -208,7 +130,6 @@ impl CentralPanel {
                                     })
                                     .inner;
 
-                                // 右カラム: 履歴
                                 let history_action = HistoryList::new(&item_data.scores).show(
                                     ui,
                                     &mut self.selected_index,
@@ -223,7 +144,6 @@ impl CentralPanel {
             .inner
     }
 
-    /// ヘッダー（統計情報）の描画
     fn draw_header(ui: &mut egui::Ui, stats: &WeightedStats) {
         let WeightedStats {
             mean, std, count, ..
@@ -239,6 +159,10 @@ impl CentralPanel {
             ui.label(format!("データ数: {}", count));
         });
     }
+
+    // =================================================================
+    // 項目設定とグラフ設定の表示・保存
+    // =================================================================
 
     fn draw_item_settings(
         &self,
@@ -300,6 +224,14 @@ impl CentralPanel {
             });
     }
 
+    pub(crate) fn save(&self, storage: &mut dyn eframe::Storage) {
+        let chart_settings = ChartSettings {
+            average_mode: self.weighted_average_mode,
+            show_std_band: self.show_weighted_std_band,
+        };
+        eframe::set_value(storage, CHART_SETTINGS_STORAGE_KEY, &chart_settings);
+    }
+
     // =================================================================
     // スコア入力と履歴選択のリセット
     // =================================================================
@@ -318,6 +250,10 @@ impl CentralPanel {
         self.scroll_req_index = None;
     }
 
+    // =================================================================
+    // テスト用のスコア入力・履歴選択状態
+    // =================================================================
+
     #[cfg(test)]
     pub(crate) fn seed_score_state(&mut self) {
         self.score_input_text = "42".to_owned();
@@ -332,6 +268,80 @@ impl CentralPanel {
             self.selected_index,
             self.scroll_req_index,
         )
+    }
+}
+
+fn item_settings_action(cat_name: &str, item_name: &str, clicked: bool) -> Option<Action> {
+    clicked.then(|| Action::ShowEditItemModal {
+        category: cat_name.to_string(),
+        item: item_name.to_string(),
+    })
+}
+
+// =================================================================
+// 項目ごとの加重統計と表示範囲のキャッシュ
+// =================================================================
+
+struct CachedItemChartData {
+    category_name: String,
+    item_name: String,
+    decay_rate_bits: u64,
+    scores: Vec<i64>,
+    stats: WeightedStats,
+    plot_params: PlotParams,
+    stats_series: Option<Vec<StatsPoint>>,
+}
+
+impl CachedItemChartData {
+    fn new(category_name: &str, item_name: &str, item_data: &ItemData) -> Self {
+        let stats = calculate_stats(&item_data.scores, item_data.decay_rate);
+        let plot_params = calculate_plot_params(&item_data.scores, &stats.weights);
+        Self {
+            category_name: category_name.to_owned(),
+            item_name: item_name.to_owned(),
+            decay_rate_bits: item_data.decay_rate.to_bits(),
+            scores: item_data.scores.iter().map(|entry| entry.score).collect(),
+            stats,
+            plot_params,
+            stats_series: None,
+        }
+    }
+
+    fn refresh<'a>(
+        cache: &'a mut Option<Self>,
+        cat_name: &str,
+        item_name: &str,
+        item_data: &ItemData,
+        average_mode: WeightedAverageMode,
+    ) -> (&'a Self, bool) {
+        let reset_bounds = !cache
+            .as_ref()
+            .is_some_and(|cached| cached.matches(cat_name, item_name, item_data));
+        if reset_bounds {
+            *cache = None;
+        }
+
+        let cached = cache.get_or_insert_with(|| Self::new(cat_name, item_name, item_data));
+        if average_mode == WeightedAverageMode::History {
+            cached.stats_series.get_or_insert_with(|| {
+                calculate_stats_series(&item_data.scores, item_data.decay_rate)
+            });
+        }
+
+        (cached, reset_bounds)
+    }
+
+    fn matches(&self, category_name: &str, item_name: &str, item_data: &ItemData) -> bool {
+        // 日時・メモ・タグは統計値と表示範囲に影響しないため、比較から外して Y 軸の拡大状態を保つ。
+        self.category_name == category_name
+            && self.item_name == item_name
+            && self.decay_rate_bits == item_data.decay_rate.to_bits()
+            && self.scores.len() == item_data.scores.len()
+            && self
+                .scores
+                .iter()
+                .copied()
+                .eq(item_data.scores.iter().map(|entry| entry.score))
     }
 }
 
@@ -361,9 +371,12 @@ mod tests {
         }
     }
 
+    // =================================================================
+    // 項目・グラフ設定欄の操作と初期値
+    // =================================================================
+
     #[test]
     fn item_settings_button_dispatches_edit_item_action() {
-        // 項目設定ボタンが押された場合に、項目編集モーダル起動アクションが生成されることを確認する。
         let action = item_settings_action("CatA", "ItemA", true);
         assert!(matches!(
             action,
@@ -373,18 +386,30 @@ mod tests {
 
     #[test]
     fn item_settings_button_no_click_yields_no_action() {
-        // 項目設定ボタンが押されていない場合はアクションが生成されないことを確認する。
         let action = item_settings_action("CatA", "ItemA", false);
         assert!(action.is_none());
     }
 
     #[test]
     fn central_panel_defaults_to_current_average_without_std_band() {
-        // パネル初期状態は既存挙動の現在値表示で、標準偏差帯は非表示になっていることを確認する。
         let panel = CentralPanel::new(None);
         assert_eq!(panel.weighted_average_mode, WeightedAverageMode::Current);
         assert!(!panel.show_weighted_std_band);
     }
+
+    #[test]
+    fn settings_gaps_keep_the_compact_layout() {
+        const {
+            assert!(INPUT_TO_ITEM_SETTINGS_GAP < 16.0);
+            assert!(ITEM_TO_CHART_SETTINGS_GAP < 16.0);
+            assert!(INPUT_TO_ITEM_SETTINGS_GAP > 0.0);
+            assert!(ITEM_TO_CHART_SETTINGS_GAP > 0.0);
+        }
+    }
+
+    // =================================================================
+    // 統計キャッシュとグラフ表示範囲の維持・復帰
+    // =================================================================
 
     #[test]
     fn chart_bounds_reset_for_data_changes_and_ignore_metadata() {
@@ -490,6 +515,10 @@ mod tests {
         assert!((series[1].mean - history_data.stats.mean).abs() < 1e-9);
     }
 
+    // =================================================================
+    // スコア入力と履歴選択のリセット
+    // =================================================================
+
     #[test]
     fn clearing_score_state_clears_input_selection_and_scroll_request() {
         let mut panel = CentralPanel::new(None);
@@ -498,16 +527,5 @@ mod tests {
         panel.clear_score_state();
 
         assert_eq!(panel.score_state(), ("", None, None));
-    }
-
-    #[test]
-    fn settings_gaps_keep_the_compact_layout() {
-        // 設定を通常表示領域に収めやすくしつつ、入力と各設定の間隔を維持する。
-        const {
-            assert!(INPUT_TO_ITEM_SETTINGS_GAP < 16.0);
-            assert!(ITEM_TO_CHART_SETTINGS_GAP < 16.0);
-            assert!(INPUT_TO_ITEM_SETTINGS_GAP > 0.0);
-            assert!(ITEM_TO_CHART_SETTINGS_GAP > 0.0);
-        }
     }
 }

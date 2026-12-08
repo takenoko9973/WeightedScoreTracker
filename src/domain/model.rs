@@ -3,7 +3,6 @@ use crate::domain::error::DomainError;
 use super::category::normalize_item_name;
 use super::{AppData, ItemData, SelectionState, TagData, TagId};
 
-/// アプリケーションのドメインロジックと状態を一元管理するモデル
 #[derive(Clone)]
 pub struct TrackerModel {
     pub data: AppData,
@@ -19,13 +18,18 @@ impl TrackerModel {
         }
     }
 
-    // --- 参照系ヘルパー ---
+    // =================================================================
+    // 項目の選択
+    // =================================================================
 
-    pub fn get_item(&self, cat: &str, item: &str) -> Result<&ItemData, DomainError> {
-        self.data.get_item(cat, item)
+    pub fn select_item(&mut self, cat: String, item: String) {
+        self.selection.category = Some(cat);
+        self.selection.item = Some(item);
     }
 
-    // --- 操作系ロジック ---
+    // =================================================================
+    // カテゴリの更新と選択の追従
+    // =================================================================
 
     pub fn add_category(&mut self, name: String) -> Result<(), DomainError> {
         self.data.add_category(name)
@@ -36,7 +40,6 @@ impl TrackerModel {
         self.data
             .rename_category(old_name, normalized_name.clone())?;
 
-        // 選択状態の自動追従
         if self.selection.category.as_deref() == Some(old_name) {
             self.selection.category = Some(normalized_name);
         }
@@ -47,12 +50,19 @@ impl TrackerModel {
     pub fn remove_category(&mut self, name: &str) -> Result<(), DomainError> {
         self.data.remove_category(name)?;
 
-        // 選択中のカテゴリが削除されたら選択解除
         if self.selection.category.as_deref() == Some(name) {
             self.selection.clear();
         }
 
         Ok(())
+    }
+
+    // =================================================================
+    // 項目の参照・更新と選択の追従
+    // =================================================================
+
+    pub fn get_item(&self, cat: &str, item: &str) -> Result<&ItemData, DomainError> {
+        self.data.get_item(cat, item)
     }
 
     pub fn add_item(
@@ -65,18 +75,6 @@ impl TrackerModel {
     ) -> Result<(), DomainError> {
         self.data
             .add_item(cat_name, item_name, subtitle, decay, tag_ids)
-    }
-
-    pub fn remove_item(&mut self, cat_name: &str, item_name: &str) -> Result<(), DomainError> {
-        self.data.remove_item(cat_name, item_name)?;
-
-        if self.selection.category.as_deref() == Some(cat_name)
-            && self.selection.item.as_deref() == Some(item_name)
-        {
-            self.selection.clear();
-        }
-
-        Ok(())
     }
 
     pub fn update_item(
@@ -100,10 +98,9 @@ impl TrackerModel {
         temp_data.update_decay(new_cat, normalized_new_item, decay)?;
         temp_data.update_item_metadata(new_cat, normalized_new_item, subtitle, tag_ids)?;
 
-        // エラーが発生しなければ、上書き
+        // 移動や設定変更が途中で失敗しても、元データと選択を維持する。
         self.data = temp_data;
 
-        // 選択更新
         if self.selection.category.as_deref() == Some(old_cat)
             && self.selection.item.as_deref() == Some(old_item)
         {
@@ -112,6 +109,22 @@ impl TrackerModel {
 
         Ok(())
     }
+
+    pub fn remove_item(&mut self, cat_name: &str, item_name: &str) -> Result<(), DomainError> {
+        self.data.remove_item(cat_name, item_name)?;
+
+        if self.selection.category.as_deref() == Some(cat_name)
+            && self.selection.item.as_deref() == Some(item_name)
+        {
+            self.selection.clear();
+        }
+
+        Ok(())
+    }
+
+    // =================================================================
+    // スコアの追加・削除
+    // =================================================================
 
     pub fn add_score(
         &mut self,
@@ -131,6 +144,14 @@ impl TrackerModel {
         self.data.remove_score(cat_name, item_name, index)
     }
 
+    // =================================================================
+    // 共通タグの参照と更新
+    // =================================================================
+
+    pub fn tags(&self) -> &std::collections::HashMap<TagId, TagData> {
+        &self.data.tags
+    }
+
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {
         self.data.create_tag(name, color)
     }
@@ -146,16 +167,6 @@ impl TrackerModel {
 
     pub fn delete_tag(&mut self, id: TagId) -> Result<(), DomainError> {
         self.data.delete_tag(id)
-    }
-
-    pub fn tags(&self) -> &std::collections::HashMap<TagId, TagData> {
-        &self.data.tags
-    }
-
-    // 選択操作
-    pub fn select_item(&mut self, cat: String, item: String) {
-        self.selection.category = Some(cat);
-        self.selection.item = Some(item);
     }
 }
 
@@ -175,27 +186,21 @@ mod tests {
 
     #[test]
     fn rename_category_updates_selection() {
-        // 選択中カテゴリをリネームした際に選択状態も新しいカテゴリ名へ追従することを確認する。
         let mut model = TrackerModel::new(AppData::default());
         model.add_category("Old".to_string()).unwrap();
 
-        // 選択する
         model.select_item("Old".to_string(), "Item".to_string());
 
-        // リネーム実行
         model.rename_category("Old", "New".to_string()).unwrap();
 
-        // データが更新されているか
         assert!(model.data.categories.contains_key("New"));
         assert!(!model.data.categories.contains_key("Old"));
 
-        // ★選択状態も自動で更新されているか確認★
         assert_eq!(model.selection.category.as_deref(), Some("New"));
     }
 
     #[test]
     fn remove_category_clears_selection_when_target_selected() {
-        // 選択中のカテゴリを削除したときに選択状態が初期化されることを確認する。
         let mut model = seed_model();
         model.select_item("A".to_string(), "item1".to_string());
 
@@ -206,7 +211,6 @@ mod tests {
 
     #[test]
     fn remove_item_clears_selection_when_target_selected() {
-        // 選択中の項目を削除したときに選択状態が初期化されることを確認する。
         let mut model = seed_model();
         model.select_item("A".to_string(), "item1".to_string());
 
@@ -217,7 +221,6 @@ mod tests {
 
     #[test]
     fn update_item_moves_and_renames_when_old_name_exists_in_destination() {
-        // 項目更新で移動・名称変更・減衰率更新が行われ、選択状態も更新されることを確認する。
         let mut model = seed_model();
         model.select_item("A".to_string(), "item1".to_string());
 
@@ -309,7 +312,6 @@ mod tests {
 
     #[test]
     fn update_item_is_atomic_when_destination_is_missing() {
-        // 項目更新が失敗した場合に元データが破壊されず一貫性が保たれることを確認する。
         let mut model = seed_model();
 
         let err = model

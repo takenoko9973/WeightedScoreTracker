@@ -1,7 +1,6 @@
 use eframe::egui;
 
 const FONT_SCALE: f32 = 1.2;
-// 優先順位順のフォントパス
 const FONT_PATHS: &[&str] = &[
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
@@ -9,12 +8,10 @@ const FONT_PATHS: &[&str] = &[
 ];
 
 pub fn setup_custom_fonts(ctx: &egui::Context) {
-    // 現在のフォント設定を取得
     let mut fonts = egui::FontDefinitions::default();
 
     let mut font_data_loaded = false;
     for path in FONT_PATHS {
-        // パス確認
         if let Ok(font_data) = std::fs::read(path) {
             fonts.font_data.insert(
                 "my_font".to_owned(),

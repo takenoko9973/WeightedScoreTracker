@@ -17,7 +17,10 @@ impl ConfirmationModal {
         }
     }
 
-    /// カテゴリ削除
+    // =================================================================
+    // カテゴリ・項目・スコアの削除確認
+    // =================================================================
+
     pub fn new_delete_category(cat_name: String) -> Self {
         Self::new(
             "カテゴリ削除",
@@ -29,7 +32,6 @@ impl ConfirmationModal {
         )
     }
 
-    /// 項目削除
     pub fn new_delete_item(cat_name: String, item_name: String) -> Self {
         Self::new(
             "項目削除",
@@ -44,7 +46,6 @@ impl ConfirmationModal {
         )
     }
 
-    /// スコア削除
     pub fn new_delete_score(index: usize) -> Self {
         Self::new(
             "スコア削除",
@@ -58,11 +59,10 @@ impl Modal for ConfirmationModal {
     fn show(&mut self, ctx: &egui::Context) -> ModalResult {
         let mut result = ModalResult::KeepOpen;
 
-        // 汎用的な確認ダイアログの描画
         egui::Window::new(&self.title)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)) // 中央表示
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.label(&self.message);
 

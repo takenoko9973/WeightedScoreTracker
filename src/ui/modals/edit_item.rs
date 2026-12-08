@@ -44,6 +44,10 @@ impl EditItemModal {
         }
     }
 
+    // =================================================================
+    // フォーム入力から項目更新操作を生成
+    // =================================================================
+
     fn build_update_action(&self) -> Action {
         Action::UpdateItem {
             old_category: self.target_cat.clone(),
@@ -56,6 +60,10 @@ impl EditItemModal {
         }
     }
 }
+
+// =================================================================
+// 項目の編集フォームと確定操作
+// =================================================================
 
 impl Modal for EditItemModal {
     fn show(&mut self, ctx: &egui::Context) -> ModalResult {

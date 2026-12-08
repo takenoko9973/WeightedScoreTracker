@@ -1,6 +1,5 @@
 use num_format::{Locale, ToFormattedString};
 
-// カンマ変換用拡張関数
 pub trait CommaDisplay {
     /// カンマ区切りの文字列を返す。浮動小数点数は小数点以下 2 桁で表示する。
     fn to_comma(&self) -> String;
@@ -10,7 +9,10 @@ pub trait CommaDisplay {
     fn to_comma_fmt(&self, precision: usize) -> String;
 }
 
-// 整数型用マクロ
+// =================================================================
+// 整数の桁区切り
+// =================================================================
+
 macro_rules! impl_comma_for_int {
     ($($t:ty),*) => {
         $(
@@ -20,7 +22,6 @@ macro_rules! impl_comma_for_int {
                 }
 
                 fn to_comma_fmt(&self, _precision: usize) -> String {
-                    // 整数なので精度指定は無視してそのまま返す
                     self.to_comma()
                 }
             }
@@ -30,7 +31,10 @@ macro_rules! impl_comma_for_int {
 impl_comma_for_int!(i8, i16, i32, i64, i128, isize);
 impl_comma_for_int!(u8, u16, u32, u64, u128, usize);
 
-//  浮動小数点型の設定
+// =================================================================
+// 浮動小数点数の丸めと桁区切り
+// =================================================================
+
 impl CommaDisplay for f64 {
     fn to_comma(&self) -> String {
         self.to_comma_fmt(2)
@@ -53,7 +57,6 @@ impl CommaDisplay for f32 {
     }
 }
 
-// ヘルパー
 fn format_float_string(s: &str) -> String {
     let (int_part, dec_part) = s.split_once('.').unwrap_or((s, ""));
     let formatted_int = if int_part == "-0" {
@@ -79,14 +82,12 @@ mod tests {
 
     #[test]
     fn integer_formats_with_commas() {
-        // 整数値が 3 桁区切りのカンマ形式で表示されることを確認する。
         assert_eq!(1234567_i64.to_comma(), "1,234,567");
         assert_eq!((-987654_i64).to_comma(), "-987,654");
     }
 
     #[test]
     fn float_formats_with_specified_precision() {
-        // 浮動小数点数が指定精度で丸められカンマ付き表示になることを確認する。
         assert_eq!(12345.6789_f64.to_comma_fmt(2), "12,345.68");
         assert_eq!((-1234.5_f64).to_comma_fmt(3), "-1,234.500");
     }
@@ -100,14 +101,12 @@ mod tests {
 
     #[test]
     fn float_default_precision_is_two_digits() {
-        // to_comma の既定精度が小数点以下 2 桁であることを確認する。
         assert_eq!(12.3_f64.to_comma(), "12.30");
         assert_eq!(12.3_f32.to_comma(), "12.30");
     }
 
     #[test]
     fn nan_is_returned_as_is() {
-        // NaN は数値変換せず文字列 "NaN" として返されることを確認する。
         assert_eq!(f64::NAN.to_comma_fmt(2), "NaN");
     }
 }

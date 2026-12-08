@@ -7,7 +7,6 @@ pub const MIN_DECAY_RATE: f64 = 0.01;
 pub const MAX_DECAY_RATE: f64 = 1.00;
 pub const DEFAULT_DECAY_RATE: f64 = 0.90;
 
-// バリデーションヘルパー関数
 pub fn validate_decay_rate_range(rate: f64) -> Result<(), DomainError> {
     if rate.is_finite() && (MIN_DECAY_RATE..=MAX_DECAY_RATE).contains(&rate) {
         Ok(())
@@ -38,14 +37,16 @@ pub struct ItemData {
     #[serde(default)]
     pub tag_ids: Vec<super::TagId>,
 
-    // 古いJSONファイルの "created_at" も読み込む
     #[serde(alias = "created_at", default = "Utc::now")]
-    // 未設定の場合、現在時刻で埋める
     // 「最近更新」の順序はスコア追加だけで動かし、設定編集やスコア削除では維持する。
     pub updated_at: DateTime<Utc>,
 }
 
 impl ItemData {
+    // =================================================================
+    // スコア履歴と最近更新順
+    // =================================================================
+
     pub fn add_score(&mut self, score: i64) -> Result<(), DomainError> {
         if score < 0 {
             return Err(DomainError::Validation(
@@ -77,6 +78,10 @@ impl ItemData {
         Ok(())
     }
 
+    // =================================================================
+    // 減衰率・補足情報・タグの編集
+    // =================================================================
+
     pub fn update_decay_rate(&mut self, new_rate: f64) -> Result<(), DomainError> {
         validate_decay_rate_range(new_rate)?;
         self.decay_rate = new_rate;
@@ -105,7 +110,6 @@ mod tests {
 
     #[test]
     fn validate_decay_rate_accepts_boundaries_and_rejects_out_of_range() {
-        // 減衰率の境界値は許可され、範囲外の値はバリデーションエラーになることを確認する。
         assert!(validate_decay_rate_range(MIN_DECAY_RATE).is_ok());
         assert!(validate_decay_rate_range(MAX_DECAY_RATE).is_ok());
         assert!(matches!(
@@ -120,7 +124,6 @@ mod tests {
 
     #[test]
     fn add_score_rejects_negative_value() {
-        // 負のスコアを追加しようとするとエラーになり履歴が増えないことを確認する。
         let mut item = sample_item();
         let err = item.add_score(-1).unwrap_err();
         assert!(matches!(err, DomainError::Validation(_)));
@@ -129,7 +132,6 @@ mod tests {
 
     #[test]
     fn remove_score_rejects_out_of_bounds_index() {
-        // 範囲外インデックスの削除がエラーとなり既存スコアが保持されることを確認する。
         let mut item = sample_item();
         item.add_score(42).unwrap();
 
@@ -140,7 +142,6 @@ mod tests {
 
     #[test]
     fn update_decay_rate_changes_value_on_success() {
-        // 有効な減衰率で更新した場合に値が正しく反映されることを確認する。
         let mut item = sample_item();
         item.update_decay_rate(0.5).unwrap();
         assert_eq!(item.decay_rate, 0.5);

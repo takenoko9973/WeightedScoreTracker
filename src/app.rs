@@ -15,7 +15,6 @@ use eframe::egui;
 
 const DATA_FILENAME: &str = "scores_data.json";
 
-// アプリケーション状態保存
 pub struct WeightedScoreTracker {
     service: TrackerService<JsonFileStore>,
     state: UiState,
@@ -51,9 +50,12 @@ impl WeightedScoreTracker {
         }
     }
 
+    // =================================================================
+    // モーダルの起動・項目選択・編集操作の振り分け
+    // =================================================================
+
     fn handle_action(&mut self, action: Action) {
         match action {
-            // モーダル表示系
             Action::ShowAddCategoryModal => {
                 self.modal_layer.open(AddCategoryModal::new());
             }
@@ -68,7 +70,7 @@ impl WeightedScoreTracker {
                 category: cat_name,
                 item: item_name,
             } => {
-                // モデルからデータを取得してモーダルに渡す
+                // モーダルに編集用の値を渡し、確定まではモデルに反映しない。
                 match self.service.model().get_item(&cat_name, &item_name) {
                     Ok(item) => {
                         let decay_rate = item.decay_rate;
@@ -110,7 +112,6 @@ impl WeightedScoreTracker {
                 self.open_tag_manager();
             }
 
-            // データ操作系
             Action::SelectItem { category, item } => {
                 let is_actual_change = self.service.model().selection.category.as_deref()
                     != Some(category.as_str())
@@ -193,11 +194,10 @@ impl WeightedScoreTracker {
         };
     }
 
-    // ======================================
-    // データ操作
-    // ======================================
+    // =================================================================
+    // スコアの登録と入力欄のクリア
+    // =================================================================
 
-    /// スコア追加
     fn add_score(&mut self, text: String) {
         match self.service.add_score_to_selection(&text) {
             Ok(_) => {
@@ -206,6 +206,10 @@ impl WeightedScoreTracker {
             Err(err) => self.state.error_message = Some(err.to_string()),
         }
     }
+
+    // =================================================================
+    // タグの変更と管理モーダルの再表示
+    // =================================================================
 
     fn create_tag(&mut self, name: String, color: [u8; 3]) {
         match self.service.create_tag(name, color) {
@@ -236,6 +240,10 @@ impl WeightedScoreTracker {
     }
 }
 
+// =================================================================
+// ライト・ダークテーマのラベル選択設定
+// =================================================================
+
 fn disable_label_selection(ctx: &egui::Context) {
     // システムテーマ切替後も表示専用ラベルを選択不可に保つため、両テーマのスタイルへ適用する。
     ctx.all_styles_mut(|style| {
@@ -244,11 +252,14 @@ fn disable_label_selection(ctx: &egui::Context) {
     });
 }
 
+// =================================================================
+// フレーム描画とグラフ設定の保存
+// =================================================================
+
 impl eframe::App for WeightedScoreTracker {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // モーダルが開いているかどうか（通常モーダル or エラーメッセージ）
         let is_modal_open = self.modal_layer.is_open() || self.state.error_message.is_some();
-        let is_panel_enabled = !is_modal_open; // 開いている場合は無効化
+        let is_panel_enabled = !is_modal_open;
 
         let side_act =
             self.side_panel
@@ -259,6 +270,7 @@ impl eframe::App for WeightedScoreTracker {
 
         let modal_act = self.modal_layer.show(ui.ctx(), &mut self.state);
 
+        // 同じフレームに操作が重なった場合はモーダルを優先する。
         let action = modal_act.or(side_act).or(central_act);
 
         if let Some(act) = action {
@@ -283,6 +295,23 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[test]
+    fn label_selection_is_disabled_for_both_themes() {
+        let ctx = egui::Context::default();
+
+        disable_label_selection(&ctx);
+
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let interaction = &ctx.style_of(theme).interaction;
+            assert!(!interaction.selectable_labels);
+            assert!(!interaction.multi_widget_text_select);
+        }
+    }
+
+    // =================================================================
+    // グラフ設定の保存と復元
+    // =================================================================
+
     #[derive(Default)]
     struct TestStorage {
         values: HashMap<String, String>,
@@ -302,19 +331,6 @@ mod tests {
         }
 
         fn flush(&mut self) {}
-    }
-
-    #[test]
-    fn label_selection_is_disabled_for_both_themes() {
-        let ctx = egui::Context::default();
-
-        disable_label_selection(&ctx);
-
-        for theme in [egui::Theme::Dark, egui::Theme::Light] {
-            let interaction = &ctx.style_of(theme).interaction;
-            assert!(!interaction.selectable_labels);
-            assert!(!interaction.multi_widget_text_select);
-        }
     }
 
     #[test]
@@ -374,6 +390,10 @@ mod tests {
                 .expect("chart settings should be restored");
         assert_eq!(restored, expected);
     }
+
+    // =================================================================
+    // 選択・削除に伴うスコア入力と履歴選択のリセット
+    // =================================================================
 
     struct TestDataFile(std::path::PathBuf);
 

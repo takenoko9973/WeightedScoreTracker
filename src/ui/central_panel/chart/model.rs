@@ -28,7 +28,6 @@ impl ChartModel {
             std: stats.std,
         };
 
-        // バーとクリック判定境界の作成
         let (bars, boundaries, centers) = create_bars(scores, weights, selected_index);
         let mean_points = mean_line_points(
             settings.average_mode,
@@ -55,7 +54,7 @@ impl ChartModel {
 }
 
 // =================================================================
-// 棒・平均線・標準偏差帯の座標
+// 重み付きの棒とクリック境界の座標
 // =================================================================
 
 fn create_bars(
@@ -63,25 +62,26 @@ fn create_bars(
     weights: &[f64],
     selected_index: Option<usize>,
 ) -> (Vec<Bar>, Vec<f64>, Vec<f64>) {
-    let mut boundaries = Vec::new(); // クリック判定用のバー範囲記録
-    let mut current_x = 0.0; // 棒グラフの合計横幅記録用
+    // 重みを棒の幅に使い、同じ累積座標から棒の中心とクリック境界を求める。
+    let mut boundaries = Vec::new();
+    let mut current_x = 0.0;
     let centers = bar_centers(weights);
 
-    let base_color = BAR_BASE_COLOR; // バーカラー
+    let base_color = BAR_BASE_COLOR;
 
     let bars = zip(scores.iter(), weights.iter())
         .enumerate()
         .map(|(i, (entry, &weight))| {
-            let width = weight; // 重みがそのまま横幅
+            let width = weight;
             let height = entry.score as f64;
 
             let center_x = centers[i];
 
             let is_selected = selected_index == Some(i);
             let bar_color = if is_selected {
-                base_color // 選択時は濃く
+                base_color
             } else {
-                base_color.gamma_multiply(0.4) // 通常は薄く
+                base_color.gamma_multiply(0.4)
             };
 
             let bar = Bar::new(center_x, height.max(0.0))
@@ -112,6 +112,10 @@ fn bar_centers(weights: &[f64]) -> Vec<f64> {
         })
         .collect()
 }
+
+// =================================================================
+// 加重平均線と標準偏差帯の座標
+// =================================================================
 
 fn mean_line_points(
     mode: WeightedAverageMode,
@@ -184,6 +188,7 @@ fn standard_deviation_band_points(
             match points.len() {
                 0 => None,
                 1 => {
+                    // 履歴が 1 件でも帯に幅が出るよう、棒の両端に同じ統計値を置く。
                     let center = centers[0];
                     let half_width = widths[0] / 2.0;
                     let stats = history_stats[0];
@@ -206,7 +211,6 @@ pub(in crate::ui::central_panel) struct PlotParams {
     pub(super) min_y: f64,
 }
 
-/// 重みに基づいて、グラフの適切な表示範囲を計算する
 pub(in crate::ui::central_panel) fn calculate_plot_params(
     scores: &[ScoreEntry],
     weights: &[f64],
@@ -228,9 +232,9 @@ pub(in crate::ui::central_panel) fn calculate_plot_params(
             *max = (*max).max(score);
         }
     }
+    // 重みの小さい過去のスコアが表示範囲を広げないよう、閾値以上があればその範囲を使う。
     let (min_score, max_score) = weighted_bounds.unwrap_or((min_all, max_all));
 
-    // 余白計算
     let range = max_score.abs_diff(min_score) as f64;
     let padding = range * 0.1;
     let max_y = max_score as f64 + padding;
@@ -260,7 +264,7 @@ pub(super) fn fallback_y_bounds(
 // =================================================================
 
 pub(super) fn find_clicked_bar(x: f64, width: f64, boundaries: &[f64]) -> Option<usize> {
-    // 棒が見つからない場合と区別し、範囲外クリックでは選択を解除する。
+    // 範囲外クリックによる選択解除を、棒に当たらなかった場合の None と区別する。
     if !(0.0..=width).contains(&x) {
         return Some(usize::MAX);
     }
@@ -291,6 +295,17 @@ mod tests {
         );
     }
 
+    // =================================================================
+    // 棒の位置とクリック判定
+    // =================================================================
+
+    #[test]
+    fn bar_centers_follow_cumulative_bar_widths() {
+        let centers = bar_centers(&[0.25, 0.5, 1.0]);
+
+        assert_eq!(centers, vec![0.125, 0.5, 1.25]);
+    }
+
     #[test]
     fn chart_click_distinguishes_bars_and_outside_plot() {
         let boundaries = [0.25, 0.75, 1.75];
@@ -303,23 +318,9 @@ mod tests {
         assert_eq!(find_clicked_bar(2.0, 1.75, &boundaries), Some(usize::MAX));
     }
 
-    #[test]
-    fn bar_centers_follow_cumulative_bar_widths() {
-        let centers = bar_centers(&[0.25, 0.5, 1.0]);
-
-        assert_eq!(centers, vec![0.125, 0.5, 1.25]);
-    }
-
-    #[test]
-    fn fallback_y_bounds_keep_the_existing_y_initialization_and_current_x_range() {
-        let frame = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-        let current_bounds = PlotBounds::from_min_max([10.0, 20.0], [30.0, 40.0]);
-
-        let bounds = fallback_y_bounds(current_bounds, frame, 42.0, 42.0);
-
-        assert_eq!(bounds.range_x(), 10.0..=30.0);
-        assert_eq!(bounds.range_y(), 41.5..=42.5);
-    }
+    // =================================================================
+    // 加重平均線と標準偏差帯の座標
+    // =================================================================
 
     #[test]
     fn current_line_and_band_cover_the_full_bar_width() {
@@ -495,9 +496,12 @@ mod tests {
         assert_eq!(one_current_band, Some(one_band));
     }
 
+    // =================================================================
+    // Y 軸の初期範囲と既定の範囲への復帰
+    // =================================================================
+
     #[test]
     fn calculate_plot_params_uses_only_scores_above_weight_threshold() {
-        // 重み閾値以上のスコアのみを使って表示範囲が計算されることを確認する。
         let scores = score_entries(&[10, 100, 20]);
         let weights = vec![0.05, 0.2, 1.0];
 
@@ -508,7 +512,6 @@ mod tests {
 
     #[test]
     fn calculate_plot_params_falls_back_to_all_scores_when_filtered_empty() {
-        // 閾値フィルタ後に対象が空の場合は全スコアで表示範囲を再計算することを確認する。
         let scores = score_entries(&[10, 30]);
         let weights = vec![0.01, 0.02];
 
@@ -529,12 +532,22 @@ mod tests {
 
     #[test]
     fn calculate_plot_params_clamps_min_y_to_zero() {
-        // 表示範囲の下限が負値にならないよう 0.0 にクランプされることを確認する。
         let scores = score_entries(&[0, 5]);
         let weights = vec![1.0, 1.0];
 
         let params = calculate_plot_params(&scores, &weights);
         assert_close(params.min_y, 0.0);
         assert_close(params.max_y, 5.5);
+    }
+
+    #[test]
+    fn fallback_y_bounds_keep_the_existing_y_initialization_and_current_x_range() {
+        let frame = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let current_bounds = PlotBounds::from_min_max([10.0, 20.0], [30.0, 40.0]);
+
+        let bounds = fallback_y_bounds(current_bounds, frame, 42.0, 42.0);
+
+        assert_eq!(bounds.range_x(), 10.0..=30.0);
+        assert_eq!(bounds.range_y(), 41.5..=42.5);
     }
 }

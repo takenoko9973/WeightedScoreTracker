@@ -36,62 +36,10 @@ impl Default for AppData {
 }
 
 impl AppData {
-    fn category_not_found(cat_name: &str) -> DomainError {
-        DomainError::NotFound(format!("カテゴリ「{}」が見つかりません。", cat_name))
-    }
+    // =================================================================
+    // 旧データの日時・減衰率・タグ参照の補正
+    // =================================================================
 
-    fn item_not_found(item_name: &str) -> DomainError {
-        DomainError::NotFound(format!("項目「{}」が見つかりません。", item_name))
-    }
-
-    fn ensure_category_name_available(&self, category_name: &str) -> Result<(), DomainError> {
-        if self.categories.contains_key(category_name) {
-            return Err(DomainError::AlreadyExists(format!(
-                "カテゴリ「{}」は既に使用されています。",
-                category_name
-            )));
-        }
-        Ok(())
-    }
-
-    fn ensure_tag_name_available(
-        &self,
-        tag_name: &str,
-        except_id: Option<TagId>,
-    ) -> Result<(), DomainError> {
-        if self
-            .tags
-            .values()
-            .any(|tag| Some(tag.id) != except_id && tag.name == tag_name)
-        {
-            return Err(DomainError::AlreadyExists(format!(
-                "タグ「{}」は既に存在します。",
-                tag_name
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn get_category(&self, cat_name: &str) -> Result<&CategoryData, DomainError> {
-        self.categories
-            .get(cat_name)
-            .ok_or_else(|| Self::category_not_found(cat_name))
-    }
-
-    fn get_category_mut(&mut self, cat_name: &str) -> Result<&mut CategoryData, DomainError> {
-        self.categories
-            .get_mut(cat_name)
-            .ok_or_else(|| Self::category_not_found(cat_name))
-    }
-
-    pub fn get_item(&self, cat_name: &str, item_name: &str) -> Result<&ItemData, DomainError> {
-        self.get_category(cat_name)?
-            .items
-            .get(item_name)
-            .ok_or_else(|| Self::item_not_found(item_name))
-    }
-
-    /// 読み込み後に旧データのカテゴリ日時、減衰率、タグ参照を補正する。
     pub fn normalize(&mut self) {
         let valid_tag_ids: HashSet<_> = self.tags.keys().copied().collect();
         for category in self.categories.values_mut() {
@@ -112,6 +60,10 @@ impl AppData {
         }
     }
 
+    // =================================================================
+    // カテゴリの表示順・参照・更新
+    // =================================================================
+
     pub fn ordered_category_names(&self) -> Vec<&str> {
         let mut names: Vec<_> = self.categories.keys().map(String::as_str).collect();
         names.sort_by(|a, b| {
@@ -121,6 +73,12 @@ impl AppData {
                 .then_with(|| compare_names(a, b))
         });
         names
+    }
+
+    pub fn get_category(&self, cat_name: &str) -> Result<&CategoryData, DomainError> {
+        self.categories
+            .get(cat_name)
+            .ok_or_else(|| Self::category_not_found(cat_name))
     }
 
     pub fn add_category(&mut self, name: String) -> Result<(), DomainError> {
@@ -133,12 +91,6 @@ impl AppData {
         self.ensure_category_name_available(&name)?;
         self.categories.insert(name, CategoryData::new());
         Ok(())
-    }
-
-    pub fn remove_category(&mut self, name: &str) -> Result<CategoryData, DomainError> {
-        self.categories.remove(name).ok_or_else(|| {
-            DomainError::NotFound(format!("削除対象のカテゴリ「{}」が見つかりません。", name))
-        })
     }
 
     pub fn rename_category(&mut self, old_name: &str, new_name: String) -> Result<(), DomainError> {
@@ -162,6 +114,43 @@ impl AppData {
         Ok(())
     }
 
+    pub fn remove_category(&mut self, name: &str) -> Result<CategoryData, DomainError> {
+        self.categories.remove(name).ok_or_else(|| {
+            DomainError::NotFound(format!("削除対象のカテゴリ「{}」が見つかりません。", name))
+        })
+    }
+
+    fn get_category_mut(&mut self, cat_name: &str) -> Result<&mut CategoryData, DomainError> {
+        self.categories
+            .get_mut(cat_name)
+            .ok_or_else(|| Self::category_not_found(cat_name))
+    }
+
+    fn category_not_found(cat_name: &str) -> DomainError {
+        DomainError::NotFound(format!("カテゴリ「{}」が見つかりません。", cat_name))
+    }
+
+    fn ensure_category_name_available(&self, category_name: &str) -> Result<(), DomainError> {
+        if self.categories.contains_key(category_name) {
+            return Err(DomainError::AlreadyExists(format!(
+                "カテゴリ「{}」は既に使用されています。",
+                category_name
+            )));
+        }
+        Ok(())
+    }
+
+    // =================================================================
+    // 項目の参照・追加・編集・移動・削除
+    // =================================================================
+
+    pub fn get_item(&self, cat_name: &str, item_name: &str) -> Result<&ItemData, DomainError> {
+        self.get_category(cat_name)?
+            .items
+            .get(item_name)
+            .ok_or_else(|| Self::item_not_found(item_name))
+    }
+
     pub fn add_item(
         &mut self,
         cat: &str,
@@ -173,10 +162,6 @@ impl AppData {
         self.validate_tag_ids(&tag_ids)?;
         self.get_category_mut(cat)?
             .add_item(name, subtitle, decay_rate, unique(tag_ids))
-    }
-
-    pub fn remove_item(&mut self, cat: &str, item: &str) -> Result<(), DomainError> {
-        self.get_category_mut(cat)?.remove_item(item).map(|_| ())
     }
 
     pub fn update_item_metadata(
@@ -237,6 +222,28 @@ impl AppData {
         Ok(())
     }
 
+    pub fn remove_item(&mut self, cat: &str, item: &str) -> Result<(), DomainError> {
+        self.get_category_mut(cat)?.remove_item(item).map(|_| ())
+    }
+
+    fn item_not_found(item_name: &str) -> DomainError {
+        DomainError::NotFound(format!("項目「{}」が見つかりません。", item_name))
+    }
+
+    fn validate_tag_ids(&self, tag_ids: &[TagId]) -> Result<(), DomainError> {
+        if tag_ids.iter().all(|id| self.tags.contains_key(id)) {
+            Ok(())
+        } else {
+            Err(DomainError::Validation(
+                "存在しないタグは設定できません。".to_string(),
+            ))
+        }
+    }
+
+    // =================================================================
+    // スコアの追加・削除とカテゴリ更新日時
+    // =================================================================
+
     pub fn add_score(&mut self, cat: &str, item: &str, score: i64) -> Result<(), DomainError> {
         let category = self.get_category_mut(cat)?;
         category
@@ -258,6 +265,10 @@ impl AppData {
         category.touch();
         Ok(())
     }
+
+    // =================================================================
+    // 共通タグの更新と ID 割り当て
+    // =================================================================
 
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {
         let name = normalize_tag_name(name)?;
@@ -302,14 +313,22 @@ impl AppData {
         Ok(())
     }
 
-    fn validate_tag_ids(&self, tag_ids: &[TagId]) -> Result<(), DomainError> {
-        if tag_ids.iter().all(|id| self.tags.contains_key(id)) {
-            Ok(())
-        } else {
-            Err(DomainError::Validation(
-                "存在しないタグは設定できません。".to_string(),
-            ))
+    fn ensure_tag_name_available(
+        &self,
+        tag_name: &str,
+        except_id: Option<TagId>,
+    ) -> Result<(), DomainError> {
+        if self
+            .tags
+            .values()
+            .any(|tag| Some(tag.id) != except_id && tag.name == tag_name)
+        {
+            return Err(DomainError::AlreadyExists(format!(
+                "タグ「{}」は既に存在します。",
+                tag_name
+            )));
         }
+        Ok(())
     }
 
     fn next_available_tag_id(&mut self) -> Result<TagId, DomainError> {
@@ -324,11 +343,19 @@ impl AppData {
     }
 }
 
+// =================================================================
+// カテゴリ名による表示順の比較
+// =================================================================
+
 fn compare_names(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase()
         .cmp(&b.to_lowercase())
         .then_with(|| a.cmp(b))
 }
+
+// =================================================================
+// タグ名の検証と参照の重複除去
+// =================================================================
 
 fn normalize_tag_name(name: String) -> Result<String, DomainError> {
     let name = name.trim().to_string();

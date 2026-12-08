@@ -15,6 +15,10 @@ impl JsonFileStore {
         Self { path: path.into() }
     }
 
+    // =================================================================
+    // 同じディレクトリでの一時ファイル作成と同期
+    // =================================================================
+
     fn create_temp_file(&self) -> Result<(PathBuf, fs::File), AppError> {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let pid = std::process::id();
@@ -62,6 +66,10 @@ impl JsonFileStore {
 }
 
 impl DataStore for JsonFileStore {
+    // =================================================================
+    // 保存ファイルの読み込み
+    // =================================================================
+
     fn load(&self) -> Result<Option<AppData>, AppError> {
         let file = match fs::File::open(&self.path) {
             Ok(file) => file,
@@ -80,7 +88,12 @@ impl DataStore for JsonFileStore {
         Ok(Some(data))
     }
 
+    // =================================================================
+    // 一時ファイルによる保存先の置換
+    // =================================================================
+
     fn save(&self, data: &AppData) -> Result<(), AppError> {
+        // 書き込みと同期を済ませた一時ファイルで置き換え、途中で失敗しても保存先の内容を保つ。
         let (tmp_path, file) = self.create_temp_file()?;
         let result = Self::write_temp_file(file, data).and_then(|()| {
             fs::rename(&tmp_path, &self.path).map_err(|e| {
@@ -133,9 +146,12 @@ mod tests {
         }
     }
 
+    // =================================================================
+    // 保存先の作成・置換・再読み込み
+    // =================================================================
+
     #[test]
     fn json_store_roundtrip() {
-        // JSON ファイルへ保存したデータを再読み込みして内容が保持されることを確認する。
         let path = unique_path("weighted-score");
         let store = JsonFileStore::new(&path);
 
@@ -205,8 +221,61 @@ mod tests {
     }
 
     #[test]
+    fn updated_item_tags_survive_service_reload() {
+        let temp_file = TempJsonFile::new("weighted-score-tag-update");
+        let path = &temp_file.path;
+
+        let mut data = AppData::default();
+        data.add_category("test".to_string())
+            .expect("failed to add category for test");
+        let first = data
+            .create_tag("first".to_string(), [255, 0, 0])
+            .expect("failed to add first tag for test");
+        let second = data
+            .create_tag("second".to_string(), [0, 0, 255])
+            .expect("failed to add second tag for test");
+        data.add_item(
+            "test",
+            "item".to_string(),
+            "before".to_string(),
+            0.9,
+            vec![first],
+        )
+        .expect("failed to add item for test");
+
+        JsonFileStore::new(path)
+            .save(&data)
+            .expect("failed to seed test data");
+
+        let mut service =
+            TrackerService::new(JsonFileStore::new(path)).expect("failed to load seeded test data");
+        service
+            .update_item(
+                ("test", "item"),
+                ("test", "item"),
+                "after".to_string(),
+                "0.9",
+                vec![second],
+            )
+            .expect("failed to update item for test");
+        drop(service);
+
+        let service = TrackerService::new(JsonFileStore::new(path))
+            .expect("failed to reload updated test data");
+        let item = service
+            .model()
+            .get_item("test", "item")
+            .expect("expected updated item");
+        assert_eq!(item.subtitle, "after");
+        assert_eq!(item.tag_ids, vec![second]);
+    }
+
+    // =================================================================
+    // 未保存データ・破損ファイルの読み込み
+    // =================================================================
+
+    #[test]
     fn load_returns_none_when_file_does_not_exist() {
-        // 保存ファイルが存在しない場合に load が None を返すことを確認する。
         let path = unique_path("weighted-score-missing");
         let store = JsonFileStore::new(path);
         let loaded = store.load().unwrap();
@@ -215,7 +284,6 @@ mod tests {
 
     #[test]
     fn load_returns_error_for_invalid_json() {
-        // 不正な JSON 形式のファイルを読み込むと永続化エラーになることを確認する。
         let path = unique_path("weighted-score-invalid");
         fs::write(&path, "{ not-json }").unwrap();
 
@@ -242,6 +310,10 @@ mod tests {
         assert!(matches!(result, Err(AppError::PersistenceLocked(_))));
         assert_eq!(fs::read(&temp_file.path).unwrap(), invalid_json);
     }
+
+    // =================================================================
+    // 旧形式の日時・減衰率・手動並び順との互換性
+    // =================================================================
 
     #[test]
     fn loading_legacy_data_clamps_out_of_range_decay_rates() {
@@ -313,56 +385,5 @@ mod tests {
                 .get("item_order")
                 .is_none()
         );
-    }
-
-    #[test]
-    fn updated_item_tags_survive_service_reload() {
-        // サービス経由で項目タグを入れ替えた後、JSON再読込でも補足情報とタグ参照が保持されることを確認する。
-        let temp_file = TempJsonFile::new("weighted-score-tag-update");
-        let path = &temp_file.path;
-
-        let mut data = AppData::default();
-        data.add_category("test".to_string())
-            .expect("failed to add category for test");
-        let first = data
-            .create_tag("first".to_string(), [255, 0, 0])
-            .expect("failed to add first tag for test");
-        let second = data
-            .create_tag("second".to_string(), [0, 0, 255])
-            .expect("failed to add second tag for test");
-        data.add_item(
-            "test",
-            "item".to_string(),
-            "before".to_string(),
-            0.9,
-            vec![first],
-        )
-        .expect("failed to add item for test");
-
-        JsonFileStore::new(path)
-            .save(&data)
-            .expect("failed to seed test data");
-
-        let mut service =
-            TrackerService::new(JsonFileStore::new(path)).expect("failed to load seeded test data");
-        service
-            .update_item(
-                ("test", "item"),
-                ("test", "item"),
-                "after".to_string(),
-                "0.9",
-                vec![second],
-            )
-            .expect("failed to update item for test");
-        drop(service);
-
-        let service = TrackerService::new(JsonFileStore::new(path))
-            .expect("failed to reload updated test data");
-        let item = service
-            .model()
-            .get_item("test", "item")
-            .expect("expected updated item");
-        assert_eq!(item.subtitle, "after");
-        assert_eq!(item.tag_ids, vec![second]);
     }
 }

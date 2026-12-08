@@ -1,9 +1,10 @@
 use crate::domain::TagId;
 
-/// アプリケーション内で発生する操作
 #[derive(Debug, Clone)]
 pub enum Action {
-    // --- モーダル表示リクエスト ---
+    // =================================================================
+    // 追加・編集・削除確認・タグ管理モーダルの起動
+    // =================================================================
     ShowAddCategoryModal,
     ShowEditCategoryModal(String),
     ShowAddItemModal(String),
@@ -19,7 +20,9 @@ pub enum Action {
     ShowDeleteScoreConfirm(usize),
     ShowTagManagerModal,
 
-    // --- データ操作リクエスト ---
+    // =================================================================
+    // 項目の選択とデータの変更
+    // =================================================================
     SelectItem {
         category: String,
         item: String,

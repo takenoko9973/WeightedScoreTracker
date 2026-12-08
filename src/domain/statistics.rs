@@ -8,7 +8,7 @@ pub struct WeightedStats {
 }
 
 // =================================================================
-// 全スコアの加重統計
+// 現在の加重平均と加重標準偏差
 // =================================================================
 
 pub fn calculate_stats(scores: &[ScoreEntry], decay_rate: f64) -> WeightedStats {
@@ -38,9 +38,10 @@ pub fn calculate_stats(scores: &[ScoreEntry], decay_rate: f64) -> WeightedStats 
 }
 
 fn generate_weight(decay_rate: f64, n: usize) -> Vec<f64> {
+    // 最新のスコアを重み 1 とし、古いスコアほど減衰を重ねる。
     (0..n)
         .map(|i| decay_rate.powi(i as i32))
-        .rev() // 最初のデータほど重みは少ない
+        .rev()
         .collect::<Vec<_>>()
 }
 
@@ -63,17 +64,15 @@ fn weighted_std(values: &[f64], weights: &[f64], weight_sum: f64, mean: f64) -> 
 }
 
 // =================================================================
-// 履歴の各時点における加重統計
+// 履歴の各時点における加重平均と加重標準偏差
 // =================================================================
 
-/// 各時点までの履歴から得られる加重統計値。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StatsPoint {
     pub mean: f64,
     pub std: f64,
 }
 
-/// 履歴の各時点までに対する加重平均と加重標準偏差を生成する。
 pub fn calculate_stats_series(scores: &[ScoreEntry], decay_rate: f64) -> Vec<StatsPoint> {
     let mut series = Vec::with_capacity(scores.len());
     let mut weight_sum = 0.0;
@@ -130,9 +129,12 @@ mod tests {
         );
     }
 
+    // =================================================================
+    // 現在の加重統計と大きなスコアの精度
+    // =================================================================
+
     #[test]
     fn calculate_stats_returns_default_for_empty_scores() {
-        // スコア履歴が空のときに統計値と重みが既定値で返ることを確認する。
         let WeightedStats {
             mean,
             std,
@@ -147,7 +149,6 @@ mod tests {
 
     #[test]
     fn calculate_stats_generates_decay_weights_and_statistics() {
-        // 減衰率に基づく重み配列と加重平均・標準偏差が期待値になることを確認する。
         let scores = score_entries(&[10, 20, 30]);
         let WeightedStats {
             mean,
@@ -171,6 +172,34 @@ mod tests {
         assert_eq!(stats.mean, 1_000_000_000_000.0);
         assert_eq!(stats.std, 2.0);
     }
+
+    #[test]
+    fn weighted_mean_returns_expected_value() {
+        let values = [10.0, 20.0, 30.0];
+        let weights = [1.0, 2.0, 1.0];
+        let mean = weighted_mean(&values, &weights, 4.0);
+        assert_close(mean, 20.0);
+    }
+
+    #[test]
+    fn weighted_std_returns_expected_value() {
+        let values = [1.0, 3.0];
+        let weights = [1.0, 3.0];
+        let std = weighted_std(&values, &weights, 4.0, 2.5);
+        assert_close(std, 0.8660254037844386);
+    }
+
+    #[test]
+    #[should_panic]
+    fn weighted_mean_panics_on_length_mismatch() {
+        let values = [1.0, 2.0];
+        let weights = [1.0];
+        let _ = weighted_mean(&values, &weights, 1.0);
+    }
+
+    // =================================================================
+    // 履歴の加重統計と各時点での現在値との一致
+    // =================================================================
 
     #[test]
     fn calculate_stats_series_returns_empty_for_empty_scores() {
@@ -250,31 +279,5 @@ mod tests {
             assert_close(point.mean, mean);
             assert_close(point.std, std);
         }
-    }
-
-    #[test]
-    fn weighted_mean_returns_expected_value() {
-        // 与えた値と重みに対して加重平均が期待通りに計算されることを確認する。
-        let values = [10.0, 20.0, 30.0];
-        let weights = [1.0, 2.0, 1.0];
-        let mean = weighted_mean(&values, &weights, 4.0);
-        assert_close(mean, 20.0);
-    }
-
-    #[test]
-    fn weighted_std_returns_expected_value() {
-        let values = [1.0, 3.0];
-        let weights = [1.0, 3.0];
-        let std = weighted_std(&values, &weights, 4.0, 2.5);
-        assert_close(std, 0.8660254037844386);
-    }
-
-    #[test]
-    #[should_panic]
-    fn weighted_mean_panics_on_length_mismatch() {
-        // 値配列と重み配列の長さが不一致の場合に panic することを確認する。
-        let values = [1.0, 2.0];
-        let weights = [1.0];
-        let _ = weighted_mean(&values, &weights, 1.0);
     }
 }

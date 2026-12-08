@@ -16,32 +16,6 @@ pub struct CategoryData {
     missing_updated_at: bool,
 }
 
-#[derive(Deserialize)]
-struct StoredCategoryData {
-    items: HashMap<String, ItemData>,
-    #[serde(default)]
-    created_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    updated_at: Option<DateTime<Utc>>,
-}
-
-impl<'de> Deserialize<'de> for CategoryData {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let stored = StoredCategoryData::deserialize(deserializer)?;
-        let now = Utc::now();
-        Ok(Self {
-            items: stored.items,
-            created_at: stored.created_at.unwrap_or(now),
-            updated_at: stored.updated_at.unwrap_or(now),
-            missing_created_at: stored.created_at.is_none(),
-            missing_updated_at: stored.updated_at.is_none(),
-        })
-    }
-}
-
 impl CategoryData {
     pub fn new() -> Self {
         let now = Utc::now();
@@ -53,6 +27,10 @@ impl CategoryData {
             missing_updated_at: false,
         }
     }
+
+    // =================================================================
+    // カテゴリ日時の補正と更新
+    // =================================================================
 
     pub(crate) fn normalize_timestamps(&mut self) {
         if self.missing_created_at {
@@ -79,19 +57,9 @@ impl CategoryData {
         self.updated_at = Utc::now();
     }
 
-    pub(super) fn ensure_item_name_available(&self, item_name: &str) -> Result<(), DomainError> {
-        if self.items.contains_key(item_name) {
-            return Err(DomainError::AlreadyExists(format!(
-                "項目「{}」は既に存在します。",
-                item_name
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn item_exists(&self, item: &str) -> bool {
-        self.items.contains_key(item)
-    }
+    // =================================================================
+    // 項目の追加・削除と名前の重複確認
+    // =================================================================
 
     pub fn add_item(
         &mut self,
@@ -127,7 +95,56 @@ impl CategoryData {
         self.touch();
         Ok(item)
     }
+
+    pub fn item_exists(&self, item: &str) -> bool {
+        self.items.contains_key(item)
+    }
+
+    pub(super) fn ensure_item_name_available(&self, item_name: &str) -> Result<(), DomainError> {
+        if self.items.contains_key(item_name) {
+            return Err(DomainError::AlreadyExists(format!(
+                "項目「{}」は既に存在します。",
+                item_name
+            )));
+        }
+        Ok(())
+    }
 }
+
+// =================================================================
+// 旧データの日時欠落を記録する読み込み
+// =================================================================
+
+#[derive(Deserialize)]
+struct StoredCategoryData {
+    items: HashMap<String, ItemData>,
+    #[serde(default)]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    updated_at: Option<DateTime<Utc>>,
+}
+
+impl<'de> Deserialize<'de> for CategoryData {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let stored = StoredCategoryData::deserialize(deserializer)?;
+        // 日時の欠落を記録し、読み込み後に項目の更新日時やスコア履歴から補う。
+        let now = Utc::now();
+        Ok(Self {
+            items: stored.items,
+            created_at: stored.created_at.unwrap_or(now),
+            updated_at: stored.updated_at.unwrap_or(now),
+            missing_created_at: stored.created_at.is_none(),
+            missing_updated_at: stored.updated_at.is_none(),
+        })
+    }
+}
+
+// =================================================================
+// 項目名の正規化と空欄の検証
+// =================================================================
 
 pub(super) fn normalize_item_name(name: &str) -> Result<&str, DomainError> {
     let name = name.trim();
