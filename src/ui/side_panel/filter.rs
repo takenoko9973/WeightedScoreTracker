@@ -2,51 +2,49 @@ use crate::domain::{CategoryData, ItemData, TagData, TagId};
 use crate::ui::state::ItemSort;
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn normalized_query(query: &str) -> String {
-    query.to_lowercase()
-}
-
-fn contains_case_insensitive(text: &str, query: &str) -> bool {
-    query.is_empty() || text.to_lowercase().contains(&query.to_lowercase())
+fn contains_lowercase_query(text: &str, lowercase_query: &str) -> bool {
+    lowercase_query.is_empty() || text.to_lowercase().contains(lowercase_query)
 }
 
 fn item_matches_query(
     item_name: &str,
     item: &ItemData,
     tags: &HashMap<TagId, TagData>,
-    query: &str,
+    lowercase_query: &str,
 ) -> bool {
-    contains_case_insensitive(item_name, query)
-        || contains_case_insensitive(&item.subtitle, query)
+    contains_lowercase_query(item_name, lowercase_query)
+        || contains_lowercase_query(&item.subtitle, lowercase_query)
         || item
             .tag_ids
             .iter()
             .filter_map(|id| tags.get(id))
-            .any(|tag| contains_case_insensitive(&tag.name, query))
+            .any(|tag| contains_lowercase_query(&tag.name, lowercase_query))
 }
 
 fn matches_selected_tags(item: &ItemData, selected_tag_ids: &HashSet<TagId>) -> bool {
     selected_tag_ids.iter().all(|id| item.tag_ids.contains(id))
 }
 
-pub(super) fn visible_item_names<'a>(
+pub(super) fn filtered_item_names<'a>(
     cat_data: &'a CategoryData,
     category_matches: bool,
-    query: &str,
+    lowercase_query: &str,
     selected_tag_ids: &HashSet<TagId>,
     tags: &HashMap<TagId, TagData>,
-    sort: ItemSort,
 ) -> Vec<&'a str> {
-    let mut names: Vec<_> = cat_data.items.keys().map(String::as_str).collect();
+    cat_data
+        .items
+        .iter()
+        .filter_map(|(name, item)| {
+            let search_matches =
+                category_matches || item_matches_query(name, item, tags, lowercase_query);
+            (search_matches && matches_selected_tags(item, selected_tag_ids))
+                .then_some(name.as_str())
+        })
+        .collect()
+}
 
-    names.retain(|name| {
-        let Some(item) = cat_data.items.get(*name) else {
-            return false;
-        };
-        let search_matches = category_matches || item_matches_query(name, item, tags, query);
-        search_matches && matches_selected_tags(item, selected_tag_ids)
-    });
-
+pub(super) fn sort_item_names(names: &mut [&str], cat_data: &CategoryData, sort: ItemSort) {
     match sort {
         ItemSort::Recent => names.sort_by(|a, b| {
             let item_a = &cat_data.items[*a];
@@ -57,18 +55,12 @@ pub(super) fn visible_item_names<'a>(
                     .then_with(|| a.cmp(b))
             })
         }),
-        ItemSort::Name => names.sort_by(|a, b| {
-            a.to_lowercase()
-                .cmp(&b.to_lowercase())
-                .then_with(|| a.cmp(b))
-        }),
+        ItemSort::Name => names.sort_by_cached_key(|&name| (name.to_lowercase(), name)),
     }
-
-    names
 }
 
-pub(super) fn category_matches_query(name: &str, query: &str) -> bool {
-    !query.is_empty() && contains_case_insensitive(name, query)
+pub(super) fn category_matches_query(name: &str, lowercase_query: &str) -> bool {
+    !lowercase_query.is_empty() && contains_lowercase_query(name, lowercase_query)
 }
 
 pub(super) fn should_force_category_open(has_filter: bool, visible_item_count: usize) -> bool {
@@ -105,7 +97,7 @@ mod tests {
         )]);
         let (_, data) = item("Readme", "Weekly note", vec![1]);
         assert!(item_matches_query("Readme", &data, &tags, "read"));
-        assert!(item_matches_query("Readme", &data, &tags, "WEEKLY"));
+        assert!(item_matches_query("Readme", &data, &tags, "weekly"));
         assert!(item_matches_query("Readme", &data, &tags, "urgent"));
     }
 
@@ -144,14 +136,7 @@ mod tests {
                 },
             ),
         ]);
-        let names = visible_item_names(
-            &category,
-            true,
-            "category",
-            &HashSet::from([2]),
-            &tags,
-            ItemSort::Recent,
-        );
+        let names = filtered_item_names(&category, true, "category", &HashSet::from([2]), &tags);
         assert_eq!(names, vec!["B"]);
     }
 

@@ -1,9 +1,9 @@
 use super::filter::{
-    category_matches_query, normalized_query, should_force_category_open, visible_item_names,
+    category_matches_query, filtered_item_names, should_force_category_open, sort_item_names,
 };
 use crate::domain::{AppData, CategoryData, ItemData, SelectionState, TagData, TagId};
 use crate::ui::action::Action;
-use crate::ui::state::UiState;
+use crate::ui::state::{ItemSort, UiState};
 use eframe::egui::{self, Align, Layout, Sense, UiBuilder, UiKind};
 use std::collections::HashMap;
 
@@ -64,7 +64,8 @@ pub fn show(
     selection: &SelectionState,
     state: &UiState,
 ) -> Option<Action> {
-    let query = normalized_query(&state.search_query);
+    let lowercase_query = state.search_query.to_lowercase();
+    let has_filter = !lowercase_query.is_empty() || !state.selected_tag_ids.is_empty();
     let mut action = None;
 
     egui::ScrollArea::vertical()
@@ -75,28 +76,31 @@ pub fn show(
                 let Some(cat_data) = data.categories.get(cat_name) else {
                     continue;
                 };
-                let category_matches = category_matches_query(cat_name, &query);
-                let item_names = visible_item_names(
-                    cat_data,
-                    category_matches,
-                    &query,
-                    &state.selected_tag_ids,
-                    &data.tags,
-                    state.item_sort,
-                );
-                let has_filter = !query.is_empty() || !state.selected_tag_ids.is_empty();
-                if has_filter && !category_matches && item_names.is_empty() {
-                    continue;
-                }
+                let filtered_names = if has_filter {
+                    let category_matches = category_matches_query(cat_name, &lowercase_query);
+                    let names = filtered_item_names(
+                        cat_data,
+                        category_matches,
+                        &lowercase_query,
+                        &state.selected_tag_ids,
+                        &data.tags,
+                    );
+                    if !category_matches && names.is_empty() {
+                        continue;
+                    }
+                    Some(names)
+                } else {
+                    None
+                };
 
                 if let Some(next_action) = draw_single_category(
                     ui,
                     cat_name,
                     cat_data,
-                    &item_names,
+                    filtered_names,
                     &data.tags,
                     selection,
-                    should_force_category_open(has_filter, item_names.len()),
+                    state.item_sort,
                 ) {
                     action = Some(next_action);
                 }
@@ -110,16 +114,19 @@ fn draw_single_category(
     ui: &mut egui::Ui,
     cat_name: &str,
     cat_data: &CategoryData,
-    item_names: &[&str],
+    filtered_names: Option<Vec<&str>>,
     tags: &HashMap<TagId, TagData>,
     selection: &SelectionState,
-    force_open: bool,
+    sort: ItemSort,
 ) -> Option<Action> {
     let mut action = None;
+    let item_count = filtered_names
+        .as_ref()
+        .map_or(cat_data.items.len(), Vec::len);
     let id = ui.make_persistent_id(("category", cat_name));
     let mut state =
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
-    if force_open {
+    if should_force_category_open(filtered_names.is_some(), item_count) {
         state.set_open(true);
     }
 
@@ -138,7 +145,7 @@ fn draw_single_category(
                 if ui.small_button("＋").on_hover_text("項目を追加").clicked() {
                     action = Some(Action::ShowAddItemModal(cat_name.to_string()));
                 }
-                ui.label(item_names.len().to_string());
+                ui.label(item_count.to_string());
 
                 let name_width = ui.available_width().max(0.0);
                 ui.allocate_ui_with_layout(
@@ -157,8 +164,11 @@ fn draw_single_category(
             });
         })
         .body(|ui| {
+            let mut item_names = filtered_names
+                .unwrap_or_else(|| cat_data.items.keys().map(String::as_str).collect());
+            sort_item_names(&mut item_names, cat_data, sort);
             for item_name in item_names {
-                let Some(item) = cat_data.items.get(*item_name) else {
+                let Some(item) = cat_data.items.get(item_name) else {
                     continue;
                 };
                 if let Some(next_action) =
@@ -255,8 +265,9 @@ fn draw_single_item(
         },
     );
 
-    let tooltip = item_tooltip(item_name, item, tags);
-    let response = response.on_hover_text(tooltip);
+    let response = response.on_hover_ui(|ui| {
+        ui.label(item_tooltip(item_name, item, tags));
+    });
     let mut action = None;
     response.context_menu(|ui| {
         let edit = ui.button("✏ 項目を編集...").clicked();
@@ -343,19 +354,23 @@ fn draw_item_tags(ui: &mut egui::Ui, item: &ItemData, tags: &HashMap<TagId, TagD
                 tag.color[2],
             ))),
         )
-        .on_hover_text(&tag.name);
+        .on_hover_ui(|ui| {
+            ui.label(&tag.name);
+        });
     }
     if shown < total {
-        let hidden_names = tag_data
-            .iter()
-            .skip(shown)
-            .map(|tag| tag.name.as_str())
-            .collect::<Vec<_>>();
         ui.add_sized(
             [HIDDEN_TAGS_WIDTH.min(ui.available_width()), row_height],
             egui::Label::new(format!("+{}", total - shown)).truncate(),
         )
-        .on_hover_text(format!("タグ: {}", hidden_names.join(", ")));
+        .on_hover_ui(|ui| {
+            let hidden_names = tag_data
+                .iter()
+                .skip(shown)
+                .map(|tag| tag.name.as_str())
+                .collect::<Vec<_>>();
+            ui.label(format!("タグ: {}", hidden_names.join(", ")));
+        });
     }
 }
 
