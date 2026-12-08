@@ -56,6 +56,10 @@ impl WeightedScoreChart {
         Self
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Phase 3 で ChartViewProps へ統合予定"
+    )]
     pub fn show(
         &self,
         ui: &mut egui::Ui,

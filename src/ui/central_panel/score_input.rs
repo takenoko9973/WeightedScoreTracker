@@ -75,8 +75,10 @@ mod tests {
         input_text: &mut String,
         events: Vec<egui::Event>,
     ) -> Option<Action> {
-        let mut raw_input = egui::RawInput::default();
-        raw_input.events = events;
+        let raw_input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
 
         let mut action = None;
         let output = ctx.run_ui(raw_input, |ui| {

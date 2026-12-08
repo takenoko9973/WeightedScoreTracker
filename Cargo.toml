@@ -31,6 +31,14 @@ winit = { version = "0.30", default-features = false, features = [
     "wayland-dlopen",
 ] }
 
+[lints.clippy]
+dbg_macro = "warn"
+large_enum_variant = "warn"
+needless_collect = "warn"
+redundant_clone = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
 [profile.release]
 opt-level = 3     # 最高レベルの最適化
 lto = "fat"       # Link Time Optimization (ビルドは遅くなるが速くなる)
