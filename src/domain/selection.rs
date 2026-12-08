@@ -33,18 +33,6 @@ impl<'a> ItemKeyRef<'a> {
     }
 }
 
-impl<'a> From<&'a ItemKey> for ItemKeyRef<'a> {
-    fn from(key: &'a ItemKey) -> Self {
-        key.as_key_ref()
-    }
-}
-
-impl From<ItemKeyRef<'_>> for ItemKey {
-    fn from(key: ItemKeyRef<'_>) -> Self {
-        key.into_owned()
-    }
-}
-
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct SelectionState {
     selected: Option<ItemKey>,
