@@ -44,32 +44,57 @@ $$Avg = \frac{\sum_{i=0}^{N-1} (S_i \times w_i)}{\sum_{i=0}^{N-1} w_i}$$
 
 ## ディレクトリ構成
 
-リファクタリング後のソースコード構成は以下の通りです。
+ソースコードは次のように配置しています。
 
 ```text
 src/
-├── main.rs                 # エントリーポイント / ウィンドウ設定
-├── app.rs                  # アプリケーションの状態制御 / イベントハンドリング
-├── logic.rs                # 計算ロジック (統計・プロット用計算)
-├── models.rs               # データ構造定義 / バリデーション / 更新ロジック
-├── persistence.rs          # JSONファイルの保存・読み込み処理
+├── main.rs                 # 起動とウィンドウ設定
+├── app.rs                  # 層の組み立て、Action の処理、画面状態の同期
+├── domain/                 # データモデルと業務ルール
+│   ├── mod.rs
+│   ├── app_data.rs
+│   ├── category.rs
+│   ├── error.rs
+│   ├── item.rs
+│   ├── model.rs
+│   ├── selection.rs
+│   └── statistics.rs      # 減衰率付きの加重統計
+├── application/            # ユースケース、入力解析、永続化ポート
+│   ├── mod.rs
+│   ├── error.rs
+│   ├── input_parser.rs
+│   ├── ports.rs
+│   └── service.rs
+├── infrastructure/
+│   ├── mod.rs
+│   └── json_store.rs       # JSON の保存と読み込み
 └── ui/
     ├── mod.rs
-    ├── state.rs            # UI状態定義 (UiState, ModalType, SelectionState)
-    ├── fonts.rs            # フォント読み込み設定
-    ├── central_panel.rs    # メインパネルのレイアウト定義
-    ├── side_panel.rs       # サイドパネルのレイアウト定義
-    ├── components/         # 再利用可能なUIコンポーネント
-    │   ├── category_list.rs  # カテゴリツリー描画
-    │   ├── history_list.rs   # 履歴リスト描画
-    │   ├── score_chart.rs    # グラフ描画
-    │   └── score_input.rs    # 入力フォーム描画
-    └── modals/             # モーダルウィンドウ定義
-        ├── mod.rs            # ディスパッチャー
-        ├── category.rs       # カテゴリ追加・編集
-        ├── item.rs           # 項目追加・編集
-        ├── confirm.rs        # 削除確認
-        └── error.rs          # エラー表示
+    ├── action.rs           # 画面からの操作要求
+    ├── fonts.rs
+    ├── format.rs           # 数値の表示形式
+    ├── ime.rs
+    ├── state.rs
+    ├── central_panel/
+    │   ├── mod.rs         # パネルの組み立てと履歴選択
+    │   ├── history.rs
+    │   ├── score_input.rs
+    │   └── chart/
+    │       ├── mod.rs      # グラフの描画と操作
+    │       └── model.rs    # プロットデータ、Y 軸範囲、クリック判定
+    ├── side_panel/
+    │   ├── mod.rs
+    │   ├── category_list.rs
+    │   └── filter.rs      # 検索、タグ絞り込み、並び替え
+    └── modals/
+        ├── mod.rs
+        ├── add_category.rs
+        ├── add_item.rs
+        ├── confirm.rs
+        ├── edit_category.rs
+        ├── edit_item.rs
+        ├── error.rs
+        └── tag_manager.rs
 ```
 
 ## ライセンス

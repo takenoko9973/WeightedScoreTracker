@@ -1,5 +1,5 @@
 use super::{Modal, ModalResult};
-use crate::{action::Action, utils::ime::ImeFocusExtension};
+use crate::ui::{action::Action, ime::ImeFocusExtension};
 use eframe::egui;
 
 pub struct EditCategoryModal {
@@ -35,10 +35,10 @@ impl Modal for EditCategoryModal {
 
                 ui.horizontal(|ui| {
                     if ui.button("変更").clicked() {
-                        result = ModalResult::Dispatch(Action::RenameCategory(
-                            self.target_cat.clone(),
-                            self.input_cat.clone(),
-                        ));
+                        result = ModalResult::Dispatch(Action::RenameCategory {
+                            old_name: self.target_cat.clone(),
+                            new_name: self.input_cat.clone(),
+                        });
                     }
                     if ui.button("キャンセル").clicked() {
                         result = ModalResult::Close;

@@ -1,7 +1,8 @@
 pub mod category_list;
+mod filter;
 
-use crate::action::Action;
 use crate::domain::{TagData, TrackerModel};
+use crate::ui::action::Action;
 use crate::ui::state::{ItemSort, UiState};
 use eframe::egui::{self, Align, Layout};
 

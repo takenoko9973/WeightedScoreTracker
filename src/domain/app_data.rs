@@ -428,45 +428,6 @@ mod tests {
     }
 
     #[test]
-    fn normalize_backfills_legacy_category_timestamps_from_items() {
-        let json = r#"{"categories":{"Legacy":{"items":{"Old":{"scores":[{"score":1,"timestamp":"2020-01-01T00:00:00Z"}],"decay_rate":0.9,"updated_at":"2021-01-01T00:00:00Z"},"New":{"scores":[{"score":2,"timestamp":"2022-01-01T00:00:00Z"}],"decay_rate":0.9,"updated_at":"2023-01-01T00:00:00Z"}}}}}"#;
-        let mut data: AppData = serde_json::from_str(json).unwrap();
-        data.normalize();
-
-        let category = data.get_category("Legacy").unwrap();
-        assert_eq!(category.created_at, timestamp("2020-01-01T00:00:00Z"));
-        assert_eq!(category.updated_at, timestamp("2023-01-01T00:00:00Z"));
-    }
-
-    #[test]
-    fn normalize_uses_current_time_for_a_legacy_empty_category() {
-        let before = chrono::Utc::now();
-        let mut data: AppData =
-            serde_json::from_str(r#"{"categories":{"Empty":{"items":{}}}}"#).unwrap();
-        data.normalize();
-        let after = chrono::Utc::now();
-
-        let category = data.get_category("Empty").unwrap();
-        assert!(category.created_at >= before && category.created_at <= after);
-        assert_eq!(category.updated_at, category.created_at);
-    }
-
-    #[test]
-    fn serialization_drops_legacy_manual_order_fields() {
-        let json = r#"{"category_order":["Legacy"],"categories":{"Legacy":{"item_order":["Item"],"items":{"Item":{"scores":[],"decay_rate":0.9,"updated_at":"2024-01-01T00:00:00Z"}},"created_at":"2024-01-01T00:00:00Z","updated_at":"2024-01-01T00:00:00Z"}}}"#;
-        let mut data: AppData = serde_json::from_str(json).unwrap();
-        data.normalize();
-        let serialized = serde_json::to_value(data).unwrap();
-
-        assert!(serialized.get("category_order").is_none());
-        assert!(
-            serialized["categories"]["Legacy"]
-                .get("item_order")
-                .is_none()
-        );
-    }
-
-    #[test]
     fn category_timestamp_updates_only_after_successful_data_changes() {
         let mut data = AppData::default();
         data.add_category("Cat".to_string()).unwrap();

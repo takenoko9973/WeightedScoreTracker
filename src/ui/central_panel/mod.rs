@@ -2,14 +2,13 @@ mod chart;
 mod history;
 mod score_input;
 
-use crate::action::Action;
-use crate::domain::{ItemData, TrackerModel};
-use crate::logic::calculate_stats;
-use crate::ui::central_panel::chart::WeightedScoreChart;
+use crate::domain::{ItemData, TrackerModel, WeightedStats, calculate_stats};
+use crate::ui::action::Action;
 pub(crate) use crate::ui::central_panel::chart::{ChartSettings, WeightedAverageMode};
+use crate::ui::central_panel::chart::{ChartViewProps, WeightedScoreChart};
 use crate::ui::central_panel::history::HistoryList;
 use crate::ui::central_panel::score_input::ScoreInput;
-use crate::utils::comma_display::CommaDisplay;
+use crate::ui::format::CommaDisplay;
 use eframe::egui::{self};
 
 const INPUT_TO_ITEM_SETTINGS_GAP: f32 = 8.0;
@@ -36,7 +35,10 @@ impl ChartDataSignature {
 }
 
 fn item_settings_action(cat_name: &str, item_name: &str, clicked: bool) -> Option<Action> {
-    clicked.then(|| Action::ShowEditItemModal(cat_name.to_string(), item_name.to_string()))
+    clicked.then(|| Action::ShowEditItemModal {
+        category: cat_name.to_string(),
+        item: item_name.to_string(),
+    })
 }
 
 pub struct CentralPanel {
@@ -118,15 +120,17 @@ impl CentralPanel {
 
                 WeightedScoreChart::new().show(
                     ui,
-                    &item_data.scores,
-                    item_data.decay_rate,
-                    ChartSettings {
-                        average_mode: self.weighted_average_mode,
-                        show_std_band: self.show_weighted_std_band,
+                    ChartViewProps {
+                        scores: &item_data.scores,
+                        decay_rate: item_data.decay_rate,
+                        settings: ChartSettings {
+                            average_mode: self.weighted_average_mode,
+                            show_std_band: self.show_weighted_std_band,
+                        },
+                        reset_bounds,
+                        selected_index: &mut self.selected_index,
+                        scroll_req_index: &mut self.scroll_req_index,
                     },
-                    reset_bounds,
-                    &mut self.selected_index,
-                    &mut self.scroll_req_index,
                 );
 
                 ui.add_space(10.0);
@@ -172,11 +176,13 @@ impl CentralPanel {
 
     /// ヘッダー（統計情報）の描画
     fn draw_header(&self, ui: &mut egui::Ui, item_data: &ItemData) {
-        let (avg, std, count, _) = calculate_stats(&item_data.scores, item_data.decay_rate);
+        let WeightedStats {
+            mean, std, count, ..
+        } = calculate_stats(&item_data.scores, item_data.decay_rate);
 
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(format!("現在の加重平均: {}", avg.to_comma_fmt(2)))
+                egui::RichText::new(format!("現在の加重平均: {}", mean.to_comma_fmt(2)))
                     .size(16.0)
                     .strong(),
             );
@@ -245,13 +251,38 @@ impl CentralPanel {
             });
     }
 
+    // =================================================================
+    // スコア入力と履歴選択のリセット
+    // =================================================================
+
     pub fn clear_input(&mut self) {
         self.score_input_text.clear();
     }
 
-    pub(crate) fn clear_history_selection(&mut self) {
+    pub(crate) fn clear_score_state(&mut self) {
+        self.clear_input();
+        self.clear_history_selection();
+    }
+
+    fn clear_history_selection(&mut self) {
         self.selected_index = None;
         self.scroll_req_index = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_score_state(&mut self) {
+        self.score_input_text = "42".to_owned();
+        self.selected_index = Some(0);
+        self.scroll_req_index = Some(0);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn score_state(&self) -> (&str, Option<usize>, Option<usize>) {
+        (
+            &self.score_input_text,
+            self.selected_index,
+            self.scroll_req_index,
+        )
     }
 }
 
@@ -265,7 +296,7 @@ mod tests {
         let action = item_settings_action("CatA", "ItemA", true);
         assert!(matches!(
             action,
-            Some(Action::ShowEditItemModal(cat, item)) if cat == "CatA" && item == "ItemA"
+            Some(Action::ShowEditItemModal { category: cat, item }) if cat == "CatA" && item == "ItemA"
         ));
     }
 
@@ -339,15 +370,13 @@ mod tests {
     }
 
     #[test]
-    fn clearing_history_selection_clears_selection_and_scroll_request() {
+    fn clearing_score_state_clears_input_selection_and_scroll_request() {
         let mut panel = CentralPanel::new(None);
-        panel.selected_index = Some(1);
-        panel.scroll_req_index = Some(1);
+        panel.seed_score_state();
 
-        panel.clear_history_selection();
+        panel.clear_score_state();
 
-        assert_eq!(panel.selected_index, None);
-        assert_eq!(panel.scroll_req_index, None);
+        assert_eq!(panel.score_state(), ("", None, None));
     }
 
     #[test]

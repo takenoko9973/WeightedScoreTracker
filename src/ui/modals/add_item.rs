@@ -1,8 +1,7 @@
 use super::{Modal, ModalResult, show_tag_chips, sort_tags};
-use crate::action::Action;
-use crate::constants::{DEFAULT_DECAY_RATE, MAX_DECAY_RATE, MIN_DECAY_RATE};
-use crate::domain::{TagData, TagId};
-use crate::utils::ime::ImeFocusExtension;
+use crate::domain::{DEFAULT_DECAY_RATE, MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
+use crate::ui::action::Action;
+use crate::ui::ime::ImeFocusExtension;
 use eframe::egui;
 
 const MODAL_DEFAULT_WIDTH: f32 = 360.0;
@@ -78,13 +77,13 @@ impl Modal for AddItemModal {
 
                 ui.horizontal(|ui| {
                     if ui.button("追加").clicked() {
-                        result = ModalResult::Dispatch(Action::AddItem(
-                            self.target_cat.clone(),
-                            self.input_item.clone(),
-                            self.input_subtitle.clone(),
-                            self.input_decay.clone(),
-                            self.selected_tag_ids.clone(),
-                        ));
+                        result = ModalResult::Dispatch(Action::AddItem {
+                            category: self.target_cat.clone(),
+                            name: self.input_item.clone(),
+                            subtitle: self.input_subtitle.clone(),
+                            decay_input: self.input_decay.clone(),
+                            tag_ids: self.selected_tag_ids.clone(),
+                        });
                     }
                     if ui.button("キャンセル").clicked() {
                         result = ModalResult::Close;

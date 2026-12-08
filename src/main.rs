@@ -1,20 +1,18 @@
 // リリースビルドでコンソール非表示
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod action;
 mod app;
 mod application;
-mod constants;
 mod domain;
 mod infrastructure;
-mod logic;
 mod ui;
-mod utils;
 
 use app::WeightedScoreTracker;
-use constants::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use eframe::egui;
 use ui::fonts::setup_custom_fonts;
+
+const WINDOW_WIDTH: f32 = 1000.0;
+const WINDOW_HEIGHT: f32 = 600.0;
 
 fn main() -> eframe::Result<()> {
     // ウィンドウ設定

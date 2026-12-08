@@ -1,7 +1,6 @@
-use crate::action::Action;
 use crate::application::TrackerService;
-use crate::constants::DATA_FILENAME;
 use crate::infrastructure::JsonFileStore;
+use crate::ui::action::Action;
 use crate::ui::central_panel::CentralPanel;
 use crate::ui::modals::ModalLayer;
 use crate::ui::modals::add_category::AddCategoryModal;
@@ -13,6 +12,8 @@ use crate::ui::modals::tag_manager::TagManagerModal;
 use crate::ui::side_panel::SidePanel;
 use crate::ui::state::UiState;
 use eframe::egui;
+
+const DATA_FILENAME: &str = "scores_data.json";
 
 // アプリケーション状態保存
 pub struct WeightedScoreTracker {
@@ -61,7 +62,10 @@ impl WeightedScoreTracker {
             Action::ShowEditCategoryModal(cat_name) => {
                 self.modal_layer.open(EditCategoryModal::new(cat_name));
             }
-            Action::ShowEditItemModal(cat_name, item_name) => {
+            Action::ShowEditItemModal {
+                category: cat_name,
+                item: item_name,
+            } => {
                 // モデルからデータを取得してモーダルに渡す
                 match self.service.model().get_item(&cat_name, &item_name) {
                     Ok(item) => {
@@ -89,7 +93,10 @@ impl WeightedScoreTracker {
                 self.modal_layer
                     .open(ConfirmationModal::new_delete_category(cat_name));
             }
-            Action::ShowDeleteItemConfirm(cat_name, item_name) => {
+            Action::ShowDeleteItemConfirm {
+                category: cat_name,
+                item: item_name,
+            } => {
                 self.modal_layer
                     .open(ConfirmationModal::new_delete_item(cat_name, item_name));
             }
@@ -102,16 +109,14 @@ impl WeightedScoreTracker {
             }
 
             // データ操作系
-            Action::SelectItem(cat, item) => {
+            Action::SelectItem { category, item } => {
                 let is_actual_change = self.service.model().selection.category.as_deref()
-                    != Some(cat.as_str())
+                    != Some(category.as_str())
                     || self.service.model().selection.item.as_deref() != Some(item.as_str());
-                self.service.select_item(cat, item);
+                self.service.select_item(category, item);
 
-                // カテゴリが変わったら入力欄をリセット
-                self.central_panel.clear_input();
                 if is_actual_change {
-                    self.central_panel.clear_history_selection();
+                    self.central_panel.clear_score_state();
                 }
             }
             Action::AddCategory(name) => {
@@ -119,54 +124,69 @@ impl WeightedScoreTracker {
                     self.state.error_message = Some(err.to_string());
                 }
             }
-            Action::RenameCategory(old_name, new_name) => {
+            Action::RenameCategory { old_name, new_name } => {
                 if let Err(err) = self.service.rename_category(&old_name, new_name) {
                     self.state.error_message = Some(err.to_string());
                 }
             }
-            Action::AddItem(cat, name, subtitle, decay, tag_ids) => {
-                if let Err(err) = self.service.add_item(&cat, name, subtitle, &decay, tag_ids) {
+            Action::AddItem {
+                category,
+                name,
+                subtitle,
+                decay_input,
+                tag_ids,
+            } => {
+                if let Err(err) =
+                    self.service
+                        .add_item(&category, name, subtitle, &decay_input, tag_ids)
+                {
                     self.state.error_message = Some(err.to_string());
                 }
             }
             Action::AddScore(text) => self.add_score(text),
-            Action::UpdateItem(
-                old_cat,
+            Action::UpdateItem {
+                old_category,
                 old_item,
-                new_cat,
+                new_category,
                 new_name,
                 subtitle,
-                decay_str,
+                decay_input,
                 tag_ids,
-            ) => {
-                let old_loc = (old_cat.as_str(), old_item.as_str());
-                let new_loc = (new_cat.as_str(), new_name.as_str());
+            } => {
+                let old_loc = (old_category.as_str(), old_item.as_str());
+                let new_loc = (new_category.as_str(), new_name.as_str());
 
-                if let Err(err) = self
-                    .service
-                    .update_item(old_loc, new_loc, subtitle, &decay_str, tag_ids)
+                if let Err(err) =
+                    self.service
+                        .update_item(old_loc, new_loc, subtitle, &decay_input, tag_ids)
                 {
                     self.state.error_message = Some(err.to_string());
                 }
             }
             Action::ExecuteDeleteCategory(name) => {
+                let previous_selection = self.service.model().selection.clone();
                 if let Err(err) = self.service.delete_category(&name) {
                     self.state.error_message = Some(err.to_string());
+                } else if self.service.model().selection != previous_selection {
+                    self.central_panel.clear_score_state();
                 }
             }
-            Action::ExecuteDeleteItem(cat, item) => {
-                if let Err(err) = self.service.delete_item(&cat, &item) {
+            Action::ExecuteDeleteItem { category, item } => {
+                let previous_selection = self.service.model().selection.clone();
+                if let Err(err) = self.service.delete_item(&category, &item) {
                     self.state.error_message = Some(err.to_string());
+                } else if self.service.model().selection != previous_selection {
+                    self.central_panel.clear_score_state();
                 }
             }
             Action::ExecuteDeleteScore(idx) => {
                 match self.service.delete_score_from_selection(idx) {
-                    Ok(()) => self.central_panel.clear_history_selection(),
+                    Ok(()) => self.central_panel.clear_score_state(),
                     Err(err) => self.state.error_message = Some(err.to_string()),
                 }
             }
-            Action::CreateTag(name, color) => self.create_tag(name, color),
-            Action::UpdateTag(id, name, color) => self.update_tag(id, name, color),
+            Action::CreateTag { name, color } => self.create_tag(name, color),
+            Action::UpdateTag { id, name, color } => self.update_tag(id, name, color),
             Action::DeleteTag(id) => self.delete_tag(id),
         };
     }
@@ -252,11 +272,14 @@ impl eframe::App for WeightedScoreTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::DataStore;
+    use crate::domain::AppData;
     use crate::ui::central_panel::{
         CHART_SETTINGS_STORAGE_KEY, ChartSettings, WeightedAverageMode,
     };
     use eframe::Storage;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Default)]
     struct TestStorage {
@@ -348,5 +371,134 @@ mod tests {
             eframe::get_value(&restored_storage, CHART_SETTINGS_STORAGE_KEY)
                 .expect("chart settings should be restored");
         assert_eq!(restored, expected);
+    }
+
+    struct TestDataFile(std::path::PathBuf);
+
+    impl Drop for TestDataFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.0.with_extension("json.tmp"));
+        }
+    }
+
+    fn app_with_selected_item() -> (WeightedScoreTracker, TestDataFile) {
+        static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let file = TestDataFile(std::env::temp_dir().join(format!(
+            "weighted-score-app-{}-{suffix}-{sequence}.json",
+            std::process::id()
+        )));
+
+        let mut data = AppData::default();
+        for category in ["A", "B"] {
+            data.add_category(category.to_owned()).unwrap();
+            data.add_item(category, "Item".to_owned(), String::new(), 0.9, vec![])
+                .unwrap();
+        }
+        data.add_item("A", "Other".to_owned(), String::new(), 0.9, vec![])
+            .unwrap();
+        data.add_score("A", "Item", 10).unwrap();
+
+        let store = JsonFileStore::new(&file.0);
+        store.save(&data).unwrap();
+        let mut service = TrackerService::new(store).unwrap();
+        service.select_item("A".to_owned(), "Item".to_owned());
+        let mut central_panel = CentralPanel::new(None);
+        central_panel.seed_score_state();
+
+        (
+            WeightedScoreTracker {
+                service,
+                state: UiState::default(),
+                side_panel: SidePanel::new(),
+                central_panel,
+                modal_layer: ModalLayer::new(),
+            },
+            file,
+        )
+    }
+
+    #[test]
+    fn select_item_resets_score_state_on_actual_change_only() {
+        let (mut app, _file) = app_with_selected_item();
+
+        app.handle_action(Action::SelectItem {
+            category: "A".to_owned(),
+            item: "Item".to_owned(),
+        });
+        assert_eq!(app.central_panel.score_state(), ("42", Some(0), Some(0)));
+
+        app.handle_action(Action::SelectItem {
+            category: "B".to_owned(),
+            item: "Item".to_owned(),
+        });
+        assert_eq!(app.service.model().selection.category.as_deref(), Some("B"));
+        assert_eq!(app.central_panel.score_state(), ("", None, None));
+    }
+
+    #[test]
+    fn deleting_selected_item_or_category_resets_score_state() {
+        for action in [
+            Action::ExecuteDeleteItem {
+                category: "A".to_owned(),
+                item: "Item".to_owned(),
+            },
+            Action::ExecuteDeleteCategory("A".to_owned()),
+        ] {
+            let (mut app, _file) = app_with_selected_item();
+
+            app.handle_action(action);
+
+            assert!(app.state.error_message.is_none());
+            assert!(app.service.model().get_item("A", "Item").is_err());
+            assert!(app.service.model().selection.item.is_none());
+            assert_eq!(app.central_panel.score_state(), ("", None, None));
+        }
+    }
+
+    #[test]
+    fn deleting_unselected_item_or_category_preserves_score_state() {
+        let (mut app, _file) = app_with_selected_item();
+        let selection = app.service.model().selection.clone();
+        for action in [
+            Action::ExecuteDeleteItem {
+                category: "A".to_owned(),
+                item: "Other".to_owned(),
+            },
+            Action::ExecuteDeleteCategory("B".to_owned()),
+        ] {
+            app.handle_action(action);
+
+            assert!(app.state.error_message.is_none());
+            assert_eq!(app.service.model().selection, selection);
+            assert_eq!(app.central_panel.score_state(), ("42", Some(0), Some(0)));
+        }
+    }
+
+    #[test]
+    fn deleting_score_resets_score_state_on_success_only() {
+        let (mut app, _file) = app_with_selected_item();
+
+        app.handle_action(Action::ExecuteDeleteScore(1));
+        assert!(app.state.error_message.take().is_some());
+        assert_eq!(app.central_panel.score_state(), ("42", Some(0), Some(0)));
+
+        app.handle_action(Action::ExecuteDeleteScore(0));
+        assert!(app.state.error_message.is_none());
+        assert!(
+            app.service
+                .model()
+                .get_item("A", "Item")
+                .unwrap()
+                .scores
+                .is_empty()
+        );
+        assert_eq!(app.service.model().selection.item.as_deref(), Some("Item"));
+        assert_eq!(app.central_panel.score_state(), ("", None, None));
     }
 }

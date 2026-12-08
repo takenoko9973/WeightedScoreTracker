@@ -1,6 +1,6 @@
-use crate::action::Action;
 use crate::domain::ScoreEntry;
-use crate::utils::comma_display::CommaDisplay;
+use crate::ui::action::Action;
+use crate::ui::format::CommaDisplay;
 use eframe::egui;
 use eframe::egui::UiKind;
 

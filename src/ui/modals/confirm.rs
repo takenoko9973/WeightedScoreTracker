@@ -1,5 +1,5 @@
 use super::{Modal, ModalResult};
-use crate::action::Action;
+use crate::ui::action::Action;
 use eframe::egui;
 
 pub struct ConfirmationModal {
@@ -37,7 +37,10 @@ impl ConfirmationModal {
                 "項目「{}」を削除しますか？\nこの項目の履歴データもすべて失われます。",
                 item_name
             ),
-            Action::ExecuteDeleteItem(cat_name, item_name),
+            Action::ExecuteDeleteItem {
+                category: cat_name,
+                item: item_name,
+            },
         )
     }
 

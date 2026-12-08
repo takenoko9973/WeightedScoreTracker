@@ -6,8 +6,8 @@ pub mod edit_item;
 pub mod error;
 pub mod tag_manager;
 
-use crate::action::Action;
 use crate::domain::{TagData, TagId};
+use crate::ui::action::Action;
 use crate::ui::modals::error::ErrorModal;
 use crate::ui::state::UiState;
 use eframe::egui;

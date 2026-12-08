@@ -1,8 +1,7 @@
 use super::{Modal, ModalResult, show_tag_chips, sort_tags};
-use crate::action::Action;
-use crate::constants::{MAX_DECAY_RATE, MIN_DECAY_RATE};
-use crate::domain::{TagData, TagId};
-use crate::utils::ime::ImeFocusExtension;
+use crate::domain::{MAX_DECAY_RATE, MIN_DECAY_RATE, TagData, TagId};
+use crate::ui::action::Action;
+use crate::ui::ime::ImeFocusExtension;
 use eframe::egui;
 
 const MODAL_DEFAULT_WIDTH: f32 = 360.0;
@@ -46,15 +45,15 @@ impl EditItemModal {
     }
 
     fn build_update_action(&self) -> Action {
-        Action::UpdateItem(
-            self.target_cat.clone(),
-            self.target_item.clone(),
-            self.input_cat.clone(),
-            self.input_item.clone(),
-            self.input_subtitle.clone(),
-            self.input_decay.clone(),
-            self.selected_tag_ids.clone(),
-        )
+        Action::UpdateItem {
+            old_category: self.target_cat.clone(),
+            old_item: self.target_item.clone(),
+            new_category: self.input_cat.clone(),
+            new_name: self.input_item.clone(),
+            subtitle: self.input_subtitle.clone(),
+            decay_input: self.input_decay.clone(),
+            tag_ids: self.selected_tag_ids.clone(),
+        }
     }
 }
 
@@ -175,7 +174,7 @@ mod tests {
 
         let action = modal.build_update_action();
         match action {
-            Action::UpdateItem(_, _, _, _, _, _, tag_ids) => assert_eq!(tag_ids, vec![2]),
+            Action::UpdateItem { tag_ids, .. } => assert_eq!(tag_ids, vec![2]),
             other => panic!("unexpected action: {other:?}"),
         }
     }

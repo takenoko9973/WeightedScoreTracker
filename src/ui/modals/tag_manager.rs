@@ -1,6 +1,6 @@
 use super::{Modal, ModalResult, sort_tags};
-use crate::action::Action;
 use crate::domain::TagData;
+use crate::ui::action::Action;
 use eframe::egui;
 
 pub struct TagManagerModal {
@@ -45,11 +45,11 @@ impl Modal for TagManagerModal {
                                         egui::TextEdit::singleline(&mut tag.name),
                                     );
                                     if ui.button("保存").clicked() {
-                                        result = ModalResult::Dispatch(Action::UpdateTag(
-                                            tag.id,
-                                            tag.name.clone(),
-                                            tag.color,
-                                        ));
+                                        result = ModalResult::Dispatch(Action::UpdateTag {
+                                            id: tag.id,
+                                            name: tag.name.clone(),
+                                            color: tag.color,
+                                        });
                                     }
                                     if ui.button("削除").clicked() {
                                         result = ModalResult::Dispatch(Action::DeleteTag(tag.id));
@@ -68,10 +68,10 @@ impl Modal for TagManagerModal {
                         egui::TextEdit::singleline(&mut self.new_name),
                     );
                     if ui.button("追加").clicked() {
-                        result = ModalResult::Dispatch(Action::CreateTag(
-                            self.new_name.clone(),
-                            self.new_color,
-                        ));
+                        result = ModalResult::Dispatch(Action::CreateTag {
+                            name: self.new_name.clone(),
+                            color: self.new_color,
+                        });
                     }
                 });
 

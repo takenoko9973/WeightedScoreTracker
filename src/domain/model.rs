@@ -124,9 +124,7 @@ impl TrackerModel {
         item_name: &str,
         index: usize,
     ) -> Result<(), DomainError> {
-        self.data.remove_score(cat_name, item_name, index)?;
-        self.selection.history_index = None;
-        Ok(())
+        self.data.remove_score(cat_name, item_name, index)
     }
 
     pub fn create_tag(&mut self, name: String, color: [u8; 3]) -> Result<TagId, DomainError> {
@@ -154,7 +152,6 @@ impl TrackerModel {
     pub fn select_item(&mut self, cat: String, item: String) {
         self.selection.category = Some(cat);
         self.selection.item = Some(item);
-        self.selection.history_index = None;
     }
 }
 
@@ -256,17 +253,5 @@ mod tests {
 
         assert!(model.get_item("A", "item1").is_ok());
         assert!(model.get_item("MissingCat", "item2").is_err());
-    }
-
-    #[test]
-    fn remove_score_resets_history_selection() {
-        // スコア削除後に履歴選択インデックスが解除されることを確認する。
-        let mut model = seed_model();
-        model.add_score("A", "item1", 100).unwrap();
-        model.selection.history_index = Some(0);
-
-        model.remove_score("A", "item1", 0).unwrap();
-
-        assert_eq!(model.selection.history_index, None);
     }
 }

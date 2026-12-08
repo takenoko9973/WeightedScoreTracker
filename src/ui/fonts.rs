@@ -1,5 +1,12 @@
-use crate::constants::{FONT_PATHS, FONT_SCALE};
 use eframe::egui;
+
+const FONT_SCALE: f32 = 1.2;
+// 優先順位順のフォントパス
+const FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "C:\\Windows\\Fonts\\meiryo.ttc",
+];
 
 pub fn setup_custom_fonts(ctx: &egui::Context) {
     // 現在のフォント設定を取得

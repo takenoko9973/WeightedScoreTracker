@@ -1,0 +1,164 @@
+use crate::domain::{CategoryData, ItemData, TagData, TagId};
+use crate::ui::state::ItemSort;
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn normalized_query(query: &str) -> String {
+    query.to_lowercase()
+}
+
+fn contains_case_insensitive(text: &str, query: &str) -> bool {
+    query.is_empty() || text.to_lowercase().contains(&query.to_lowercase())
+}
+
+fn item_matches_query(
+    item_name: &str,
+    item: &ItemData,
+    tags: &HashMap<TagId, TagData>,
+    query: &str,
+) -> bool {
+    contains_case_insensitive(item_name, query)
+        || contains_case_insensitive(&item.subtitle, query)
+        || item
+            .tag_ids
+            .iter()
+            .filter_map(|id| tags.get(id))
+            .any(|tag| contains_case_insensitive(&tag.name, query))
+}
+
+fn matches_selected_tags(item: &ItemData, selected_tag_ids: &HashSet<TagId>) -> bool {
+    selected_tag_ids.iter().all(|id| item.tag_ids.contains(id))
+}
+
+pub(super) fn visible_item_names<'a>(
+    cat_data: &'a CategoryData,
+    category_matches: bool,
+    query: &str,
+    selected_tag_ids: &HashSet<TagId>,
+    tags: &HashMap<TagId, TagData>,
+    sort: ItemSort,
+) -> Vec<&'a str> {
+    let mut names: Vec<_> = cat_data.items.keys().map(String::as_str).collect();
+
+    names.retain(|name| {
+        let Some(item) = cat_data.items.get(*name) else {
+            return false;
+        };
+        let search_matches = category_matches || item_matches_query(name, item, tags, query);
+        search_matches && matches_selected_tags(item, selected_tag_ids)
+    });
+
+    match sort {
+        ItemSort::Recent => names.sort_by(|a, b| {
+            let item_a = &cat_data.items[*a];
+            let item_b = &cat_data.items[*b];
+            item_b.updated_at.cmp(&item_a.updated_at).then_with(|| {
+                a.to_lowercase()
+                    .cmp(&b.to_lowercase())
+                    .then_with(|| a.cmp(b))
+            })
+        }),
+        ItemSort::Name => names.sort_by(|a, b| {
+            a.to_lowercase()
+                .cmp(&b.to_lowercase())
+                .then_with(|| a.cmp(b))
+        }),
+    }
+
+    names
+}
+
+pub(super) fn category_matches_query(name: &str, query: &str) -> bool {
+    !query.is_empty() && contains_case_insensitive(name, query)
+}
+
+pub(super) fn should_force_category_open(has_filter: bool, visible_item_count: usize) -> bool {
+    has_filter && visible_item_count > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn item(name: &str, subtitle: &str, tag_ids: Vec<TagId>) -> (String, ItemData) {
+        (
+            name.to_string(),
+            ItemData {
+                scores: Vec::new(),
+                decay_rate: 0.9,
+                subtitle: subtitle.to_string(),
+                tag_ids,
+                updated_at: Utc::now(),
+            },
+        )
+    }
+
+    #[test]
+    fn search_matches_title_subtitle_and_tag_name_case_insensitively() {
+        let tags = HashMap::from([(
+            1,
+            TagData {
+                id: 1,
+                name: "Urgent".to_string(),
+                color: [255, 0, 0],
+            },
+        )]);
+        let (_, data) = item("Readme", "Weekly note", vec![1]);
+        assert!(item_matches_query("Readme", &data, &tags, "read"));
+        assert!(item_matches_query("Readme", &data, &tags, "WEEKLY"));
+        assert!(item_matches_query("Readme", &data, &tags, "urgent"));
+    }
+
+    #[test]
+    fn selected_tags_are_an_and_filter() {
+        let item = ItemData {
+            scores: Vec::new(),
+            decay_rate: 0.9,
+            subtitle: String::new(),
+            tag_ids: vec![1, 2],
+            updated_at: Utc::now(),
+        };
+        assert!(matches_selected_tags(&item, &HashSet::from([1, 2])));
+        assert!(!matches_selected_tags(&item, &HashSet::from([1, 3])));
+    }
+
+    #[test]
+    fn category_match_returns_all_items_that_pass_tag_filter() {
+        let mut category = CategoryData::new();
+        category.items = HashMap::from([item("A", "", vec![1]), item("B", "", vec![2])]);
+        let tags = HashMap::from([
+            (
+                1,
+                TagData {
+                    id: 1,
+                    name: "One".to_string(),
+                    color: [1, 1, 1],
+                },
+            ),
+            (
+                2,
+                TagData {
+                    id: 2,
+                    name: "Two".to_string(),
+                    color: [2, 2, 2],
+                },
+            ),
+        ]);
+        let names = visible_item_names(
+            &category,
+            true,
+            "category",
+            &HashSet::from([2]),
+            &tags,
+            ItemSort::Recent,
+        );
+        assert_eq!(names, vec!["B"]);
+    }
+
+    #[test]
+    fn only_categories_with_filtered_items_are_forced_open() {
+        assert!(should_force_category_open(true, 1));
+        assert!(!should_force_category_open(false, 1));
+        assert!(!should_force_category_open(true, 0));
+    }
+}

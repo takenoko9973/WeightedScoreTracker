@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::action::Action;
+use crate::ui::action::Action;
 
 pub struct ScoreInput;
 
