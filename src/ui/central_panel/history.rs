@@ -3,6 +3,7 @@ use crate::ui::action::Action;
 use crate::ui::format::CommaDisplay;
 use eframe::egui;
 use eframe::egui::UiKind;
+use std::sync::Arc;
 
 // =================================================================
 // 新しい順の履歴一覧とスクロール
@@ -17,14 +18,28 @@ impl<'a> HistoryList<'a> {
         Self { score_entries }
     }
 
-    pub fn show(
+    pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
         selected_index: &mut Option<usize>,
         scroll_req_index: &mut Option<usize>,
+        heading_end: Option<(f32, impl FnOnce(&mut egui::Ui))>,
     ) -> Option<Action> {
         ui.vertical(|ui| {
-            ui.label("履歴");
+            let heading = Self::heading(ui);
+            if let Some((height, draw_end)) = heading_end {
+                let row_size = egui::vec2(ui.available_width(), height.max(heading.size().y));
+                ui.allocate_ui_with_layout(
+                    row_size,
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(heading);
+                        draw_end(ui);
+                    },
+                );
+            } else {
+                ui.label(heading);
+            }
             ui.separator();
 
             let scroll_area = egui::ScrollArea::vertical().id_salt("history");
@@ -81,6 +96,24 @@ impl<'a> HistoryList<'a> {
                 .inner
         })
         .inner
+    }
+
+    pub(super) fn heading_fits(ui: &egui::Ui, available_width: f32, trailing_width: f32) -> bool {
+        heading_fits_width(
+            Self::heading(ui).size().x,
+            ui.spacing().item_spacing.x,
+            trailing_width,
+            available_width,
+        )
+    }
+
+    fn heading(ui: &egui::Ui) -> Arc<egui::Galley> {
+        egui::WidgetText::from("履歴").into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
     }
 }
 
@@ -156,6 +189,15 @@ impl<'a> HistoryRow<'a> {
     }
 }
 
+fn heading_fits_width(
+    heading_width: f32,
+    spacing: f32,
+    trailing_width: f32,
+    available_width: f32,
+) -> bool {
+    heading_width + spacing + trailing_width <= available_width
+}
+
 fn copied_text_if_requested(clicked: bool, score: i64) -> Option<String> {
     clicked.then(|| score.to_string())
 }
@@ -163,6 +205,12 @@ fn copied_text_if_requested(clicked: bool, score: i64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heading_fits_when_there_is_room_for_the_trailing_widget_and_spacing() {
+        assert!(heading_fits_width(32.0, 8.0, 120.0, 160.0));
+        assert!(!heading_fits_width(32.0, 8.0, 120.0, 159.0));
+    }
 
     #[test]
     fn offscreen_bar_scrolls_to_the_selected_history_row_and_deletes_that_index() {
@@ -193,7 +241,12 @@ mod tests {
             };
             let mut action = None;
             let mut output = ctx.run_ui(input, |ui| {
-                action = HistoryList::new(&scores).show(ui, &mut selected_index, scroll_req_index);
+                action = HistoryList::new(&scores).show(
+                    ui,
+                    &mut selected_index,
+                    scroll_req_index,
+                    None::<(f32, fn(&mut egui::Ui))>,
+                );
             });
             output.textures_delta.clear();
             (output, action)

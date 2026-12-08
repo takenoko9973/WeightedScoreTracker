@@ -4,20 +4,32 @@ mod score_input;
 
 use crate::domain::{ItemData, ItemKeyRef, TrackerModel, WeightedStats};
 use crate::ui::action::Action;
-use crate::ui::central_panel::chart::{CachedItemChartData, ChartViewProps, WeightedScoreChart};
+use crate::ui::central_panel::chart::{
+    CachedItemChartData, ChartLegend, ChartViewProps, WeightedScoreChart,
+};
 pub(crate) use crate::ui::central_panel::chart::{ChartSettings, WeightedAverageMode};
 use crate::ui::central_panel::history::HistoryList;
 use crate::ui::central_panel::score_input::ScoreInput;
 use crate::ui::format::CommaDisplay;
-use eframe::egui::{self};
+use eframe::egui::{self, TextStyle};
 
-// 通常の表示領域に設定欄まで収めつつ、入力欄と設定欄の間隔を保つ。
+// 下部パネルの幅設定（左右の余白を含む）。
+const INPUT_PANEL_DEFAULT_WIDTH: f32 = 270.0;
+const INPUT_PANEL_MIN_WIDTH: f32 = 230.0;
+const HISTORY_PANEL_MIN_WIDTH: f32 = 190.0;
+
+// スコア入力欄と項目設定・グラフ設定の縦余白。
 const INPUT_TO_ITEM_SETTINGS_GAP: f32 = 8.0;
 const ITEM_TO_CHART_SETTINGS_GAP: f32 = 8.0;
+const CHART_SETTINGS_SEPARATOR_HEIGHT: f32 = 6.0;
+const CHART_SETTINGS_ROW_GAP: f32 = 4.0;
+
+// eframe::Storage にグラフ設定を永続化する際のキー。
 pub(crate) const CHART_SETTINGS_STORAGE_KEY: &str = "weighted_score_tracker.chart_settings";
 
 pub struct CentralPanel {
     score_input_text: String,
+    input_panel_width: f32,
     chart_settings: ChartSettings,
 
     selected_index: Option<usize>,
@@ -33,6 +45,7 @@ impl CentralPanel {
 
         Self {
             score_input_text: String::new(),
+            input_panel_width: INPUT_PANEL_DEFAULT_WIDTH,
             chart_settings,
 
             selected_index: None,
@@ -80,6 +93,20 @@ impl CentralPanel {
                 Self::draw_header(ui, &chart_data.stats);
                 ui.separator();
 
+                let controls_height = Self::controls_height(ui);
+                let controls_gap = 2.0 * ui.spacing().item_spacing.y;
+                let controls_frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 0));
+                let panel_frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0));
+                let controls_width =
+                    (ui.available_width() - controls_frame.total_margin().sum().x).max(0.0);
+                let input_width =
+                    Self::clamped_input_panel_width(self.input_panel_width, controls_width);
+                let history_width =
+                    (controls_width - input_width - panel_frame.total_margin().sum().x).max(0.0);
+                let legend = ChartLegend::new(ui, self.chart_settings);
+                let legend_in_history =
+                    HistoryList::heading_fits(ui, history_width, legend.size().x);
+
                 WeightedScoreChart::new().show(
                     ui,
                     ChartViewProps {
@@ -89,43 +116,27 @@ impl CentralPanel {
                         stats_series: chart_data.stats_series.as_deref().unwrap_or_default(),
                         settings: self.chart_settings,
                         reset_bounds,
+                        // プロット直後の縦レイアウト間隔も含めて下部領域を確保する。
+                        bottom_space: controls_height + controls_gap + ui.spacing().item_spacing.y,
+                        below_plot_legend: (!legend_in_history).then_some(&legend),
                         selected_index: &mut self.selected_index,
                         scroll_req_index: &mut self.scroll_req_index,
                     },
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(controls_gap);
 
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(20, 0))
+                controls_frame
                     .show(ui, |ui| {
-                        egui::Grid::new("input_history_col")
-                            .min_row_height(ui.available_height())
-                            .num_columns(2)
-                            .spacing([20.0, 0.0])
-                            .show(ui, |ui| {
-                                let input_action = ui
-                                    .vertical(|ui| {
-                                        let input_action =
-                                            ScoreInput::new().show(ui, &mut self.score_input_text);
-                                        ui.add_space(INPUT_TO_ITEM_SETTINGS_GAP);
-                                        let settings_action =
-                                            self.draw_item_settings(ui, selected, item_data);
-                                        ui.add_space(ITEM_TO_CHART_SETTINGS_GAP);
-                                        ui.separator();
-                                        self.draw_chart_settings(ui);
-                                        input_action.or(settings_action)
-                                    })
-                                    .inner;
-
-                                let history_action = HistoryList::new(&item_data.scores).show(
-                                    ui,
-                                    &mut self.selected_index,
-                                    &mut self.scroll_req_index,
-                                );
-                                input_action.or(history_action)
-                            })
-                            .inner
+                        ui.set_height(controls_height);
+                        self.draw_controls(
+                            ui,
+                            selected,
+                            item_data,
+                            panel_frame,
+                            &legend,
+                            legend_in_history,
+                        )
                     })
                     .inner
             })
@@ -146,6 +157,107 @@ impl CentralPanel {
             ui.label(format!("加重標準偏差: {}", std.to_comma_fmt(2)));
             ui.label(format!("データ数: {}", count));
         });
+    }
+
+    // =================================================================
+    // 下部エリアの配置と操作
+    // =================================================================
+
+    fn draw_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        selected: ItemKeyRef<'_>,
+        item_data: &ItemData,
+        frame: egui::Frame,
+        legend: &ChartLegend,
+        legend_in_history: bool,
+    ) -> Option<Action> {
+        let controls_width = ui.available_width();
+        let input_panel = egui::Panel::left("score_input_panel")
+            .resizable(true)
+            .default_size(INPUT_PANEL_DEFAULT_WIDTH)
+            .min_size(INPUT_PANEL_MIN_WIDTH)
+            .max_size(Self::max_input_panel_width(controls_width))
+            .show_separator_line(true)
+            .frame(frame)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                let input_action = ScoreInput::new().show(ui, &mut self.score_input_text);
+                ui.add_space(INPUT_TO_ITEM_SETTINGS_GAP);
+                let settings_action = self.draw_item_settings(ui, selected, item_data);
+                ui.add_space(ITEM_TO_CHART_SETTINGS_GAP);
+                ui.add(egui::Separator::default().spacing(CHART_SETTINGS_SEPARATOR_HEIGHT));
+                self.draw_chart_settings(ui);
+                input_action.or(settings_action)
+            });
+        let input_panel_width = input_panel.response.rect.width();
+        if self.input_panel_width != input_panel_width {
+            self.input_panel_width = input_panel_width;
+            let actual_history_width =
+                (controls_width - input_panel_width - frame.total_margin().sum().x).max(0.0);
+            if HistoryList::heading_fits(ui, actual_history_width, legend.size().x)
+                != legend_in_history
+            {
+                // 配置条件をまたいだフレームで 1 フレーム遅れないよう同一フレームを再レイアウトする。
+                ui.ctx().request_discard("legend placement changed");
+            }
+        }
+
+        let heading_legend = legend_in_history.then_some(legend);
+        let history_action = egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| {
+                HistoryList::new(&item_data.scores).show(
+                    ui,
+                    &mut self.selected_index,
+                    &mut self.scroll_req_index,
+                    heading_legend.map(|legend| {
+                        (legend.size().y, |ui: &mut egui::Ui| {
+                            legend.show_right_aligned(ui)
+                        })
+                    }),
+                )
+            })
+            .inner;
+
+        input_panel.inner.or(history_action)
+    }
+
+    fn max_input_panel_width(available_width: f32) -> f32 {
+        (available_width - HISTORY_PANEL_MIN_WIDTH).max(INPUT_PANEL_MIN_WIDTH)
+    }
+
+    fn clamped_input_panel_width(width: f32, controls_width: f32) -> f32 {
+        width
+            .clamp(
+                INPUT_PANEL_MIN_WIDTH,
+                Self::max_input_panel_width(controls_width),
+            )
+            .min(controls_width.max(0.0))
+    }
+
+    fn controls_height(ui: &egui::Ui) -> f32 {
+        let spacing = ui.spacing();
+        let body = ui.text_style_height(&TextStyle::Body) + spacing.extra_text_line_spacing;
+        let button = ui.text_style_height(&TextStyle::Button) + spacing.extra_text_line_spacing;
+        let padded_row = spacing
+            .interact_size
+            .y
+            .max(body.max(button) + 2.0 * spacing.button_padding.y);
+        let checkbox_row = spacing.interact_size.y.max(body.max(spacing.icon_width));
+        let input = body + spacing.item_spacing.y + padded_row;
+        let item_settings = padded_row;
+        let chart_settings =
+            body + CHART_SETTINGS_ROW_GAP + padded_row + CHART_SETTINGS_ROW_GAP + checkbox_row;
+
+        // 入力欄、項目設定、区切り線、設定見出し、設定グリッドの間に縦間隔が入る。
+        input
+            + INPUT_TO_ITEM_SETTINGS_GAP
+            + item_settings
+            + ITEM_TO_CHART_SETTINGS_GAP
+            + CHART_SETTINGS_SEPARATOR_HEIGHT
+            + chart_settings
+            + 4.0 * spacing.item_spacing.y
     }
 
     // =================================================================
@@ -174,11 +286,11 @@ impl CentralPanel {
 
     fn draw_chart_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("グラフ設定").strong());
-        ui.add_space(4.0);
+        ui.add_space(CHART_SETTINGS_ROW_GAP);
 
         egui::Grid::new("chart_settings_summary")
             .num_columns(2)
-            .spacing([12.0, 4.0])
+            .spacing([12.0, CHART_SETTINGS_ROW_GAP])
             .show(ui, |ui| {
                 ui.label("加重平均");
                 egui::ComboBox::from_id_salt("weighted_average_mode")
@@ -301,6 +413,36 @@ mod tests {
             assert!(INPUT_TO_ITEM_SETTINGS_GAP > 0.0);
             assert!(ITEM_TO_CHART_SETTINGS_GAP > 0.0);
         }
+    }
+
+    // =================================================================
+    // 入力パネルと履歴の幅の配分
+    // =================================================================
+
+    #[test]
+    fn max_input_panel_width_reserves_history_space_and_respects_the_minimum() {
+        let available_width = 800.0;
+        assert_eq!(
+            CentralPanel::max_input_panel_width(available_width),
+            available_width - HISTORY_PANEL_MIN_WIDTH
+        );
+        assert_eq!(
+            CentralPanel::max_input_panel_width(INPUT_PANEL_MIN_WIDTH),
+            INPUT_PANEL_MIN_WIDTH
+        );
+    }
+
+    #[test]
+    fn clamped_input_panel_width_respects_min_max_and_narrow_container() {
+        assert_eq!(
+            CentralPanel::clamped_input_panel_width(0.0, 800.0),
+            INPUT_PANEL_MIN_WIDTH
+        );
+        assert_eq!(
+            CentralPanel::clamped_input_panel_width(900.0, 800.0),
+            800.0 - HISTORY_PANEL_MIN_WIDTH
+        );
+        assert_eq!(CentralPanel::clamped_input_panel_width(270.0, 150.0), 150.0);
     }
 
     // =================================================================

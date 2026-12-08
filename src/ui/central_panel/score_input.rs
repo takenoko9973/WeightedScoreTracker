@@ -2,6 +2,9 @@ use eframe::egui;
 
 use crate::ui::action::Action;
 
+// スコア入力欄が極端に狭くなるのを防ぐ最小幅。
+const SCORE_FIELD_MIN_WIDTH: f32 = 24.0;
+
 pub struct ScoreInput;
 
 impl ScoreInput {
@@ -15,9 +18,25 @@ impl ScoreInput {
         ui.vertical(|ui| {
             ui.label("スコア入力");
             ui.horizontal(|ui| {
-                let res = ui.add(egui::TextEdit::singleline(input_text).return_key(None));
+                let button_label = "追加";
+                let button_text = egui::WidgetText::from(button_label).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Button,
+                );
+                let spacing = ui.spacing();
+                let button_padding = egui::Margin::from(spacing.button_padding);
+                let button_width = button_text.size().x + button_padding.sum().x;
+                let field_width =
+                    Self::field_width(ui.available_width(), button_width, spacing.item_spacing.x);
+                let res = ui.add(
+                    egui::TextEdit::singleline(input_text)
+                        .desired_width(field_width)
+                        .return_key(None),
+                );
 
-                let is_clicked_button = ui.button("追加").clicked();
+                let is_clicked_button = ui.button(button_label).clicked();
                 let is_enter = res.has_focus()
                     && ui.input(|input| {
                         input.events.iter().any(|event| {
@@ -41,6 +60,10 @@ impl ScoreInput {
         });
 
         action
+    }
+
+    fn field_width(available_width: f32, button_width: f32, spacing: f32) -> f32 {
+        (available_width - button_width - spacing).max(SCORE_FIELD_MIN_WIDTH)
     }
 }
 
@@ -87,6 +110,15 @@ mod tests {
         });
         output.drop_without_applying_deltas();
         action
+    }
+
+    #[test]
+    fn field_width_reserves_button_space_and_respects_the_minimum() {
+        assert_eq!(ScoreInput::field_width(150.0, 40.0, 8.0), 102.0);
+        assert_eq!(
+            ScoreInput::field_width(60.0, 40.0, 8.0),
+            SCORE_FIELD_MIN_WIDTH
+        );
     }
 
     #[test]
