@@ -1,4 +1,4 @@
-FROM rust:1.98-slim-trixie
+FROM rust:1.100-slim-trixie
 
 # RUN - https://docs.docker.jp/engine/reference/builder.html#run
 # パッケージの更新とインストール
@@ -27,5 +27,7 @@ RUN apt-get update; \
     rm -rf /var/lib/apt/lists/*;
 
 RUN rustup target add x86_64-pc-windows-gnu; \
-    rustup component add rustc rust-analysis rust-src rustfmt clippy llvm-tools-preview; \
-    cargo install cargo-edit cargo-watch cargo-update;
+    rustup component add rustc rust-analysis rust-src rustfmt clippy llvm-tools-preview;
+
+RUN cargo install --locked cargo-binstall \
+    && cargo binstall -y cargo-edit cargo-watch cargo-update cargo-nextest cargo-deny
